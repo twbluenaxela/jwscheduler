@@ -257,10 +257,11 @@ export default function App({ initialPage = 'meetings' }) {
     if (saved) try { setCongSettings(JSON.parse(saved)); } catch {}
   }, []);
 
-  // Viewers are read-only: they can't open the import/export or 人員 pages.
+  // Viewers are read-only: they can't open the import/export page. They CAN
+  // open 人員, which the API scopes to their own Person row.
   useEffect(() => {
     if (!dbUser) return;
-    if ((!canEdit && (page === 'import' || page === 'people')) || (page === 'literature' && !canLiterature)) setPage('meetings');
+    if ((!canEdit && page === 'import') || (page === 'literature' && !canLiterature)) setPage('meetings');
   }, [canEdit, canLiterature, dbUser, page]);
 
   // Auth-driven navigation — must run in an effect, never during render.

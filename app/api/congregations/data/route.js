@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { verifyIdToken } from '../../../lib/firebase-admin';
 import db from '../../../lib/db';
 import { canEdit } from '../../../lib/roles.mjs';
+import { pickSelfPerson } from '../../../lib/selfPerson.mjs';
 
 function mapPart(part, weekId, assignmentMap) {
   const slotBase = `mw${weekId}_${part.partKey}`;
@@ -136,8 +137,12 @@ export async function GET(request) {
         meetingTime: congregation.meetingTime,
         exceptions: congregation.exceptions,
       },
-      // Viewers don't get the 人員 page, so they don't get the roster either.
-      people: canEdit(user.role) ? congregation.people.map(mapPerson) : [],
+      // Viewers get the 人員 page with themselves only — never the roster, and
+      // never anyone else's lineUserId/notes. No name match (or an ambiguous
+      // one) means an empty list, which the page renders as a friendly hint.
+      people: canEdit(user.role)
+        ? congregation.people.map(mapPerson)
+        : pickSelfPerson(user.displayName, congregation.people).map(mapPerson),
       midweekWeeks: congregation.weeks.map(mapWeek),
       weekendRows: congregation.weekendRows.map(mapWeekendRow),
     });

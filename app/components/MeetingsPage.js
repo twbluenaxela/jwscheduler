@@ -18,6 +18,7 @@ import {
   isMidweekSuspended,
   suggestTypeFromLabel,
 } from '../lib/weekType.mjs';
+import { publishBannerErrors, publishBannerText } from '../lib/publishBanner.mjs';
 
 const EXPORT_ITEMS = [
   { ic: '▦', label: '匯出 JPG', sub: '貼到 LINE 群組', action: 'jpg' },
@@ -242,12 +243,32 @@ export function WeekendExportMenu({ getAssign, captureRef, visibleRowsRef, pdfNo
   );
 }
 
+/* The 發布通知 result banner. Stays on screen until dismissed (a new publish
+   replaces it) — it used to auto-clear after 6s, before the admin could read it,
+   and "已發送 0 / N 人" never explained why nobody was notified. Shared by the
+   midweek chrome and the weekend view. */
+function PublishBanner({ result, onDismiss }) {
+  if (!result) return null;
+  const errors = publishBannerErrors(result);
+  return (
+    <div className={`publish-banner${result.error || result.failed > 0 ? ' publish-banner--err' : ' publish-banner--ok'}`}>
+      <span className="publish-banner__text">{publishBannerText(result)}</span>
+      {errors.length > 0 && (
+        <ul className="publish-banner__errors">
+          {errors.map((line, index) => <li key={index}>{line}</li>)}
+        </ul>
+      )}
+      <button type="button" className="publish-banner__close" aria-label="關閉通知結果" onClick={onDismiss}>✕</button>
+    </div>
+  );
+}
+
 /* The real 聚會 midweek chrome — toolbar, publish banner, navstrip and the
    edit-mode type bar — shared by MeetingsPage and the layout fixture so an iPad
    audit exercises the same JSX the app renders. Only the card/children differ. */
 export function MidweekChrome({
   weeks, week, setWeek, view, setView, editMode, setEditMode,
-  canEdit = true, publishResult, publishing, onPublish, onFinishEdit,
+  canEdit = true, publishResult, publishing, onPublish, onFinishEdit, onDismissPublish,
   exportOpen, setExportOpen, menuRef, captureRef, pdfNodesRef, getAssign,
   hasMwSuggestions = false, mwPrefix, acceptAllSuggestions, clearSuggestions,
   setPage, suggestingMw = false, setSuggestingMw, fetchMidweekSuggestions, onDeleteWeek, updateMidweekWeek,
@@ -309,11 +330,7 @@ export function MidweekChrome({
         )}
       </div>
       {publishResult && (
-        <div className={`publish-banner${publishResult.error || publishResult.failed > 0 ? ' publish-banner--err' : ' publish-banner--ok'}`}>
-          {publishResult.error
-            ? `發送失敗：${publishResult.error}`
-            : `已發送 ${publishResult.sent} / ${publishResult.total} 人${publishResult.failed > 0 ? `，${publishResult.failed} 人失敗` : ''}`}
-        </div>
+        <PublishBanner result={publishResult} onDismiss={onDismissPublish} />
       )}
 
       {weeks.length === 0 ? (
@@ -420,7 +437,7 @@ export default function MeetingsPage({
   const weekendVisibleRowsRef = useRef([]);
   const weekendPdfNodesRef = useRef([]);
   const [publishing, setPublishing] = useState(false);
-  const [publishResult, setPublishResult] = useState(null); // { sent, failed, total } | { error }
+  const [publishResult, setPublishResult] = useState(null); // { sent, failed, skipped, total, errors } | { error }
   const [suggestingMw, setSuggestingMw] = useState(false);
 
   async function handlePublish() {
@@ -440,7 +457,6 @@ export default function MeetingsPage({
       setPublishResult({ error: err.message });
     } finally {
       setPublishing(false);
-      setTimeout(() => setPublishResult(null), 6000);
     }
   }
 
@@ -502,6 +518,7 @@ export default function MeetingsPage({
           editMode={editMode} setEditMode={setEditMode} canEdit={canEdit}
           publishResult={publishResult} publishing={publishing} onPublish={handlePublish}
           onFinishEdit={finishEdit}
+          onDismissPublish={() => setPublishResult(null)}
           exportOpen={exportOpen} setExportOpen={setExportOpen} menuRef={menuRef}
           captureRef={captureRef} pdfNodesRef={midweekPdfNodesRef} getAssign={getAssign}
           hasMwSuggestions={hasMwSuggestions} mwPrefix={mwPrefix}
@@ -586,11 +603,7 @@ export default function MeetingsPage({
             )}
           </div>
           {publishResult && (
-            <div className={`publish-banner${publishResult.error || publishResult.failed > 0 ? ' publish-banner--err' : ' publish-banner--ok'}`}>
-              {publishResult.error
-                ? `發送失敗：${publishResult.error}`
-                : `已發送 ${publishResult.sent} / ${publishResult.total} 人${publishResult.failed > 0 ? `，${publishResult.failed} 人失敗` : ''}`}
-            </div>
+            <PublishBanner result={publishResult} onDismiss={() => setPublishResult(null)} />
           )}
           {weekendEditMode && (
             <div className="edit-banner">

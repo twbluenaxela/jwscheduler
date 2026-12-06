@@ -1698,9 +1698,13 @@ body.editing .week-edit__input { background: #fff; }
 .btn--notify { background: #2a6e4a; color: #fff; font-weight: 700; border: none; border-radius: 10px; padding: 7px 14px; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
 .btn--notify:hover:not(:disabled) { background: #235e3e; }
 .btn--notify:disabled { opacity: .5; cursor: default; }
-.publish-banner { font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 10px; margin-top: 8px; }
+.publish-banner { font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 10px; margin-top: 8px; position: relative; }
 .publish-banner--ok { background: rgba(42,110,74,.1); color: #2a6e4a; }
 .publish-banner--err { background: rgba(194,49,35,.1); color: var(--special); }
+.publish-banner__text { display: block; padding-right: 22px; }
+.publish-banner__errors { margin: 6px 0 0; padding-left: 18px; font-weight: 600; }
+.publish-banner__close { position: absolute; top: 5px; right: 6px; border: 0; background: transparent; color: inherit; font: inherit; line-height: 1; padding: 4px 6px; cursor: pointer; opacity: .7; }
+.publish-banner__close:hover { opacity: 1; }
 .field__input--mono { font-family: var(--mono); font-size: 12.5px; }
 
 /* Empty state */

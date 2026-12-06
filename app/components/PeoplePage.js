@@ -170,6 +170,14 @@ export default function PeoplePage({ people, setPeople, midweekWeeks = [], weeke
   // the detail card is hidden (the list recenters). Selection is explicit.
   const selectedPerson = people.find((person) => person.id === selectedId);
 
+  // Viewers get exactly one Person from the API (themselves), so open that
+  // detail automatically — there is nothing to choose from. Admins keep the
+  // explicit click-to-select behaviour (including click-to-deselect).
+  useEffect(() => {
+    if (canEdit || people.length !== 1) return;
+    setSelectedId(people[0].id);
+  }, [canEdit, people]);
+
   // Sync localName and reset history expansion when the selected person changes
   useEffect(() => {
     const currentId = selectedPerson?.id ?? '';
@@ -567,22 +575,24 @@ export default function PeoplePage({ people, setPeople, midweekWeeks = [], weeke
           )}
         </div>
 
-        <div className="people-tools page-filters">
-          <div className="search">
-            <span className="search__ic">⌕</span>
-            <input
-              placeholder="搜尋姓名…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+        {canEdit && (
+          <div className="people-tools page-filters">
+            <div className="search">
+              <span className="search__ic">⌕</span>
+              <input
+                placeholder="搜尋姓名…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <select className="settings-role-select" aria-label="小組篩選" value={groupFilter} onChange={e => setGroupFilter(e.target.value)}><option value="all">全部小組</option>{['A','B','C','D','E'].map(g => <option key={g} value={g}>{g}組</option>)}<option value="none">未分組</option></select>
           </div>
-          <select className="settings-role-select" aria-label="小組篩選" value={groupFilter} onChange={e => setGroupFilter(e.target.value)}><option value="all">全部小組</option>{['A','B','C','D','E'].map(g => <option key={g} value={g}>{g}組</option>)}<option value="none">未分組</option></select>
-        </div>
+        )}
       </div>
 
       {error && <div className="imp-error">{error}</div>}
 
-      {(loading || query || people.length === 0) && (
+      {(loading || (canEdit && (query || people.length === 0))) && (
         <div className="people-subtitle">
           {loading ? (
             <span>正在載入會眾人員資料…</span>
@@ -632,7 +642,9 @@ export default function PeoplePage({ people, setPeople, midweekWeeks = [], weeke
             </Fragment>
           )) : (
             <div className="people-empty">
-              沒有符合條件的人員。
+              {canEdit
+                ? '沒有符合條件的人員。'
+                : '找不到與您帳號名稱相符的成員，請聯絡管理員確認您的姓名是否與人員名單一致。'}
             </div>
           )}
         </div>
