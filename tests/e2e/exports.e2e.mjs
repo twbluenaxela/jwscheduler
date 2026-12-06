@@ -10,7 +10,7 @@
 // Covered here: 週中 匯出 (JPG/複製圖片/文字/Excel/PDF, read + edit mode and a
 // cancelled week), 週末 匯出 (same, read + edit mode), 匯出 page (分享圖片 zip,
 // PDF 版面, 下載 PDF, 匯出 Excel, 列印), 指派分布 (grid + 個人檢視), 人員 (iCal +
-// 複製行事曆連結), 總覽 複製文字, 書刊 S-28 列印, 服務 (下載 PDF / 匯出 JPG).
+// 複製行事曆連結), 總覽 複製文字, 書刊 S-28 列印 + 正式表格下載, 服務 (下載 PDF / 匯出 JPG).
 //
 //   npm run test:e2e
 //
@@ -749,7 +749,7 @@ test('書刊 S-28 列印 opens the report and calls print(), dropping the action
   const { page, errors, dialogs } = await openFixture(context, 'countsheet');
   try {
     await page.getByRole('button', { name: '更多選項' }).click();
-    await page.getByRole('menuitem', { name: 'S-28 表' }).click();
+    await page.getByRole('menuitem', { name: 'S-28 預覽（網頁）' }).click();
     const printArea = page.locator('.lit-print-area');
     await printArea.waitFor({ state: 'visible', timeout: 30_000 });
 
@@ -765,6 +765,24 @@ test('書刊 S-28 列印 opens the report and calls print(), dropping the action
     // data-print-hide must be stripped before printing.
     assert.equal(await popup.locator('.lit-report-actions').count(), 0, 'the action bar was printed');
     assertSilent({ errors, dialogs }, '書刊 S-28');
+  } finally {
+    await page.close();
+  }
+});
+
+test('書刊 S-28 表 downloads the filled official form', { timeout: 300_000 }, async () => {
+  const { page, errors, dialogs } = await openFixture(context, 'countsheet');
+  try {
+    await page.getByRole('button', { name: '更多選項' }).click();
+    const { file, suggested } = await download(page, () => page.getByRole('menuitem', { name: 'S-28 表' }).click());
+    assert.equal(suggested, 'S-28_2026-10.pdf');
+    // Field values and the two pages are pinned by app/lib/s28Pdf.test.mjs; here
+    // only the browser path matters (pdf-lib writes object streams, so the byte
+    // scanner in helpers.readPdf cannot see /Type /Page).
+    readPdf(file);
+    // Nothing in this fixture is missing from the form, so no 表格未列出 banner.
+    assert.equal(await page.locator('.imp-error').count(), 0);
+    assertSilent({ errors, dialogs }, '書刊 S-28 表');
   } finally {
     await page.close();
   }

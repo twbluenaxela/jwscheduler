@@ -1,0 +1,586 @@
+{
+  "rows": [
+    {
+      "row": 1,
+      "itemNumber": "5140",
+      "code": "nwt",
+      "name": "新世界譯本"
+    },
+    {
+      "row": 2,
+      "itemNumber": "5142",
+      "code": "nwtpkt",
+      "name": "新世界譯本（袖珍本）"
+    },
+    {
+      "row": 3,
+      "itemNumber": "5100",
+      "code": null,
+      "name": "其他聖經"
+    },
+    {
+      "row": 4,
+      "itemNumber": "7305",
+      "code": "inv",
+      "name": "會眾聚會邀請單"
+    },
+    {
+      "row": 5,
+      "itemNumber": "8410",
+      "code": "jwcd1",
+      "name": "名片（打開的聖經）"
+    },
+    {
+      "row": 6,
+      "itemNumber": "8524",
+      "code": "jwcd4",
+      "name": "名片（只有jw.org的標誌）"
+    },
+    {
+      "row": 7,
+      "itemNumber": "8569",
+      "code": "jwcd9",
+      "name": "名片（面對面的聖經課程）"
+    },
+    {
+      "row": 8,
+      "itemNumber": "8570",
+      "code": "jwcd10",
+      "name": "名片（線上進行的聖經課程）"
+    },
+    {
+      "row": 9,
+      "itemNumber": "5445",
+      "code": "lff",
+      "name": "美好生命"
+    },
+    {
+      "row": 10,
+      "itemNumber": "65445",
+      "code": "lffi",
+      "name": "美好生命（體驗版）"
+    },
+    {
+      "row": 11,
+      "itemNumber": "6657",
+      "code": "ll",
+      "name": "聽從（詳盡版）"
+    },
+    {
+      "row": 12,
+      "itemNumber": "7130",
+      "code": "T-30",
+      "name": "聖經"
+    },
+    {
+      "row": 13,
+      "itemNumber": "7131",
+      "code": "T-31",
+      "name": "未來"
+    },
+    {
+      "row": 14,
+      "itemNumber": "7132",
+      "code": "T-32",
+      "name": "家庭幸福"
+    },
+    {
+      "row": 15,
+      "itemNumber": "7133",
+      "code": "T-33",
+      "name": "控制世界"
+    },
+    {
+      "row": 16,
+      "itemNumber": "7134",
+      "code": "T-34",
+      "name": "苦難終止"
+    },
+    {
+      "row": 17,
+      "itemNumber": "7135",
+      "code": "T-35",
+      "name": "復活"
+    },
+    {
+      "row": 18,
+      "itemNumber": "7136",
+      "code": "T-36",
+      "name": "王國"
+    },
+    {
+      "row": 19,
+      "itemNumber": "7137",
+      "code": "T-37",
+      "name": "網站傳單"
+    },
+    {
+      "row": 20,
+      "itemNumber": "5414",
+      "code": "be",
+      "name": "課本"
+    },
+    {
+      "row": 21,
+      "itemNumber": "5340",
+      "code": "bhs",
+      "name": "聖經學習"
+    },
+    {
+      "row": 22,
+      "itemNumber": "5416",
+      "code": "bt",
+      "name": "作見證"
+    },
+    {
+      "row": 23,
+      "itemNumber": "5231",
+      "code": "cf",
+      "name": "跟隨"
+    },
+    {
+      "row": 24,
+      "itemNumber": "5331",
+      "code": "cl",
+      "name": "親近"
+    },
+    {
+      "row": 25,
+      "itemNumber": "5227",
+      "code": "fy",
+      "name": "家庭幸福"
+    },
+    {
+      "row": 26,
+      "itemNumber": "5419",
+      "code": "ia",
+      "name": "信心的榜樣"
+    },
+    {
+      "row": 27,
+      "itemNumber": "5329",
+      "code": "ip-1",
+      "name": "以賽亞的預言（上）"
+    },
+    {
+      "row": 28,
+      "itemNumber": "5330",
+      "code": "ip-2",
+      "name": "以賽亞的預言（下）"
+    },
+    {
+      "row": 29,
+      "itemNumber": "5232",
+      "code": "jr",
+      "name": "耶利米"
+    },
+    {
+      "row": 30,
+      "itemNumber": "5425",
+      "code": "jy",
+      "name": "耶穌是道路"
+    },
+    {
+      "row": 31,
+      "itemNumber": "5422",
+      "code": "kr",
+      "name": "王國統治"
+    },
+    {
+      "row": 32,
+      "itemNumber": "5427",
+      "code": "lfb",
+      "name": "學聖經"
+    },
+    {
+      "row": 33,
+      "itemNumber": "5415",
+      "code": "lr",
+      "name": "導師"
+    },
+    {
+      "row": 34,
+      "itemNumber": "5343",
+      "code": "lvs",
+      "name": "留在愛裡"
+    },
+    {
+      "row": 35,
+      "itemNumber": "5332",
+      "code": "od",
+      "name": "組織"
+    },
+    {
+      "row": 36,
+      "itemNumber": "5435",
+      "code": "rr",
+      "name": "正確崇拜"
+    },
+    {
+      "row": 37,
+      "itemNumber": "5341",
+      "code": "sjj",
+      "name": "高聲歡唱"
+    },
+    {
+      "row": 38,
+      "itemNumber": "5441",
+      "code": "sjjls",
+      "name": "高聲歡唱（放大本）"
+    },
+    {
+      "row": 39,
+      "itemNumber": "5442",
+      "code": "sjjyls",
+      "name": "高聲歡唱——純歌詞版"
+    },
+    {
+      "row": 40,
+      "itemNumber": "5339",
+      "code": "yp1",
+      "name": "青年人問1"
+    },
+    {
+      "row": 41,
+      "itemNumber": "5336",
+      "code": "yp2",
+      "name": "青年人問2"
+    },
+    {
+      "row": 42,
+      "itemNumber": "5200",
+      "code": null,
+      "name": "其他書籍"
+    },
+    {
+      "row": 43,
+      "itemNumber": "6618",
+      "code": "ay",
+      "name": "Reading and Writing（專心寫讀）"
+    },
+    {
+      "row": 44,
+      "itemNumber": "6652",
+      "code": "bm",
+      "name": "淺淡聖經"
+    },
+    {
+      "row": 45,
+      "itemNumber": "6638",
+      "code": "ed",
+      "name": "教育"
+    },
+    {
+      "row": 46,
+      "itemNumber": "6659",
+      "code": "fg",
+      "name": "好消息"
+    },
+    {
+      "row": 47,
+      "itemNumber": "6645",
+      "code": "gf",
+      "name": "朋友"
+    },
+    {
+      "row": 48,
+      "itemNumber": "6665",
+      "code": "hf",
+      "name": "促進家庭幸福"
+    },
+    {
+      "row": 49,
+      "itemNumber": "6662",
+      "code": "hl",
+      "name": "幸福快樂"
+    },
+    {
+      "row": 50,
+      "itemNumber": "6660",
+      "code": "jl",
+      "name": "旨意"
+    },
+    {
+      "row": 51,
+      "itemNumber": "6647",
+      "code": "la",
+      "name": "心滿意足"
+    },
+    {
+      "row": 52,
+      "itemNumber": "6654",
+      "code": "lc",
+      "name": "生命來自創造嗎？"
+    },
+    {
+      "row": 53,
+      "itemNumber": "6658",
+      "code": "ld",
+      "name": "聽從（簡易版）"
+    },
+    {
+      "row": 54,
+      "itemNumber": "6655",
+      "code": "lf",
+      "name": "生命的起源"
+    },
+    {
+      "row": 55,
+      "itemNumber": "6663",
+      "code": "mb",
+      "name": "寶寶學聖經"
+    },
+    {
+      "row": 56,
+      "itemNumber": "6648",
+      "code": "ol",
+      "name": "Road to Life（永生之道）"
+    },
+    {
+      "row": 57,
+      "itemNumber": "6639",
+      "code": "pc",
+      "name": "平安"
+    },
+    {
+      "row": 58,
+      "itemNumber": "6653",
+      "code": "ph",
+      "name": "幸福之道"
+    },
+    {
+      "row": 59,
+      "itemNumber": "6671",
+      "code": "rj",
+      "name": "回到耶和華身邊"
+    },
+    {
+      "row": 60,
+      "itemNumber": "6656",
+      "code": "rk",
+      "name": "真信心"
+    },
+    {
+      "row": 61,
+      "itemNumber": "6630",
+      "code": "sp",
+      "name": "死者的靈"
+    },
+    {
+      "row": 62,
+      "itemNumber": "6667",
+      "code": "th",
+      "name": "教導"
+    },
+    {
+      "row": 63,
+      "itemNumber": "6670",
+      "code": "wfg",
+      "name": "智慧"
+    },
+    {
+      "row": 64,
+      "itemNumber": "6635",
+      "code": "wj",
+      "name": "Why Worship God（敬拜上帝）"
+    },
+    {
+      "row": 65,
+      "itemNumber": "6664",
+      "code": "yc",
+      "name": "聖經小故事"
+    },
+    {
+      "row": 66,
+      "itemNumber": "6684",
+      "code": "ypq",
+      "name": "10個問與答"
+    },
+    {
+      "row": 67,
+      "itemNumber": "6600",
+      "code": null,
+      "name": "其他冊子"
+    },
+    {
+      "row": 68,
+      "itemNumber": "8724",
+      "code": "S-24",
+      "name": "交易記錄"
+    },
+    {
+      "row": 69,
+      "itemNumber": "8704",
+      "code": "S-4",
+      "name": "傳道報告"
+    },
+    {
+      "row": 70,
+      "itemNumber": "8708",
+      "code": "S-8",
+      "name": "逐戶傳道記錄表"
+    },
+    {
+      "row": 71,
+      "itemNumber": null,
+      "code": "g18.1",
+      "name": "《警醒！》2018年1期"
+    },
+    {
+      "row": 72,
+      "itemNumber": null,
+      "code": "g18.2",
+      "name": "《警醒！》2018年2期"
+    },
+    {
+      "row": 73,
+      "itemNumber": null,
+      "code": "g18.3",
+      "name": "《警醒！》2018年3期"
+    },
+    {
+      "row": 74,
+      "itemNumber": null,
+      "code": "g19.1",
+      "name": "《警醒！》2019年1期"
+    },
+    {
+      "row": 75,
+      "itemNumber": null,
+      "code": "g19.2",
+      "name": "《警醒！》2019年2期"
+    },
+    {
+      "row": 76,
+      "itemNumber": null,
+      "code": "g19.3",
+      "name": "《警醒！》2019年3期"
+    },
+    {
+      "row": 77,
+      "itemNumber": null,
+      "code": "g20.1",
+      "name": "《警醒！》2020年1期"
+    },
+    {
+      "row": 78,
+      "itemNumber": null,
+      "code": "g20.2",
+      "name": "《警醒！》2020年2期"
+    },
+    {
+      "row": 79,
+      "itemNumber": null,
+      "code": "g20.3",
+      "name": "《警醒！》2020年3期"
+    },
+    {
+      "row": 80,
+      "itemNumber": null,
+      "code": "g21.1",
+      "name": "《警醒！》2021年1期"
+    },
+    {
+      "row": 81,
+      "itemNumber": null,
+      "code": "g21.2",
+      "name": "《警醒！》2021年2期"
+    },
+    {
+      "row": 82,
+      "itemNumber": null,
+      "code": "g21.3",
+      "name": "《警醒！》2021年3期"
+    },
+    {
+      "row": 83,
+      "itemNumber": null,
+      "code": "g22.1",
+      "name": "《警醒！》2022年1期"
+    },
+    {
+      "row": 84,
+      "itemNumber": null,
+      "code": "wp18.1",
+      "name": "《守望台》2018年1期"
+    },
+    {
+      "row": 85,
+      "itemNumber": null,
+      "code": "wp18.2",
+      "name": "《守望台》2018年2期"
+    },
+    {
+      "row": 86,
+      "itemNumber": null,
+      "code": "wp18.3",
+      "name": "《守望台》2018年3期"
+    },
+    {
+      "row": 87,
+      "itemNumber": null,
+      "code": "wp19.1",
+      "name": "《守望台》2019年1期"
+    },
+    {
+      "row": 88,
+      "itemNumber": null,
+      "code": "wp19.2",
+      "name": "《守望台》2019年2期"
+    },
+    {
+      "row": 89,
+      "itemNumber": null,
+      "code": "wp19.3",
+      "name": "《守望台》2019年3期"
+    },
+    {
+      "row": 90,
+      "itemNumber": null,
+      "code": "wp20.1",
+      "name": "《守望台》2020年1期"
+    },
+    {
+      "row": 91,
+      "itemNumber": null,
+      "code": "wp20.2",
+      "name": "《守望台》2020年2期"
+    },
+    {
+      "row": 92,
+      "itemNumber": null,
+      "code": "wp20.3",
+      "name": "《守望台》2020年3期"
+    },
+    {
+      "row": 93,
+      "itemNumber": null,
+      "code": "wp21.1",
+      "name": "《守望台》2021年1期"
+    },
+    {
+      "row": 94,
+      "itemNumber": null,
+      "code": "wp21.2",
+      "name": "《守望台》2021年2期"
+    },
+    {
+      "row": 95,
+      "itemNumber": null,
+      "code": "wp21.3",
+      "name": "《守望台》2021年3期"
+    },
+    {
+      "row": 96,
+      "itemNumber": null,
+      "code": "wp22.1",
+      "name": "《守望台》2022年1期"
+    },
+    {
+      "row": 97,
+      "itemNumber": null,
+      "code": null,
+      "name": "所有其他公眾版雜誌"
+    }
+  ]
+}
