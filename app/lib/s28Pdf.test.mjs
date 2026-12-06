@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as pdfLib from 'pdf-lib';
-import { S28_LANGUAGE_FIELD, s28Column, s28FieldNames, s28Distributed, matchRow, buildS28Values, fillS28Pdf } from './s28Pdf.mjs';
+import { S28_LANGUAGE_FIELD, s28Column, s28FieldNames, s28Distributed, matchRow, buildS28Values, uncountedOnForm, fillS28Pdf } from './s28Pdf.mjs';
 
 const map = JSON.parse(readFileSync(new URL('./s28FormMap.json', import.meta.url), 'utf8'));
 const template = readFileSync(new URL('../../public/forms/S-28_CH.pdf', import.meta.url));
@@ -110,6 +110,42 @@ test('buildS28Values refuses a row claimed by two publications', () => {
   assert.equal(values['901_1_S28Value'], undefined);
   assert.equal(values['902_1_S28Value'], undefined);
   assert.deepEqual(skipped.map((entry) => entry.reason), ['ambiguous-row', 'ambiguous-row']);
+});
+
+test('uncountedOnForm lists only the uncounted lines the form really leaves blank', () => {
+  const publications = [
+    publication(1, 'nwt', '5140', '新世界譯本'),
+    publication(2, 'lff', '5445', '美好生命'),
+    publication(3, 'wcg', null, '鼓起勇氣與上帝同行'),
+    publication(4, 'other-magazine', null, '所有其他公眾版雜誌'),
+  ];
+  const lines = [
+    { publicationId: '1', opening: 0, received: 20, onHand: 19 }, // counted
+    { publicationId: '2', opening: 4, received: 0, onHand: null }, // uncounted, has a row
+    { publicationId: '3', opening: 0, received: 3, onHand: null }, // no form row
+    { publicationId: '4', opening: 1, received: 0, onHand: null }, // uncounted, 所有其他公眾版雜誌
+  ];
+  assert.deepEqual(uncountedOnForm({ lines, publications, map }), [
+    { code: 'lff', name: '美好生命' },
+    { code: 'other-magazine', name: '所有其他公眾版雜誌' },
+  ]);
+  // Nothing to warn about once every on-form line carries a count.
+  const counted = lines.map((line) => ({ ...line, onHand: line.onHand ?? 0 }));
+  assert.deepEqual(uncountedOnForm({ lines: counted, publications, map }), []);
+});
+
+test('uncountedOnForm ignores a form row two publications claim', () => {
+  const publications = [publication(1, 'nwt', '5140', 'A'), publication(2, 'nwt', '5140', 'B')];
+  const lines = [
+    { publicationId: '1', opening: 0, received: 1, onHand: null },
+    { publicationId: '2', opening: 0, received: 2, onHand: 2 },
+  ];
+  // buildS28Values skips the whole row, so counting it could not fill it either.
+  assert.deepEqual(uncountedOnForm({ lines, publications, map }), []);
+  assert.deepEqual(
+    buildS28Values({ month: '2026-09', lines, publications, map }).skipped.map((entry) => entry.reason),
+    ['ambiguous-row', 'ambiguous-row'],
+  );
 });
 
 test('the 發 value mirrors the form script, which drops 原有 from row 93', () => {
