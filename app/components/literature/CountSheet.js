@@ -109,6 +109,16 @@ export default function CountSheet({ id, items, request, onBack }) {
     }
   }
 
+  async function reopen() {
+    if (!window.confirm('重新開啟清點以繼續編輯？')) return;
+    try {
+      await request(`/api/literature/inventory/${id}`, json('PATCH', { status: 'draft' }));
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function add(publication) {
     try {
       await request(`/api/literature/inventory/${id}/lines`, json('POST', { publicationId: publication.id }));
@@ -268,6 +278,7 @@ export default function CountSheet({ id, items, request, onBack }) {
         <div className="lit-count-reports">
           <button className="btn" onClick={() => setReport('s28')}>S-28 表</button>
           <button className="btn" onClick={() => setReport('hub')}>JW Hub 填寫清單</button>
+          <button className="btn" onClick={reopen}>繼續編輯</button>
         </div>
         <p>已完成 · {lines.length} 項</p>
       </div>}
