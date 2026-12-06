@@ -73,19 +73,6 @@ function PairSlot({ baseId, catKeys, ctxLabel, defaultNames, roleLabels, getAssi
         slotOpts={secondOpts}
         {...ghostProps}
       />
-      {/* Edit mode only (secondOpts is set from editMode): drop the helper slot
-          in one tap, straight on the row — no sheet, no hidden text button. */}
-      {secondOpts?.onRemoveSlot && (
-        <button
-          type="button"
-          className="who-remove"
-          aria-label={`移除${label1}欄位`}
-          title={`移除${label1}欄位`}
-          onClick={secondOpts.onRemoveSlot}
-        >
-          <Icon name="minus" />
-        </button>
-      )}
       {repeat && (
         <span
           className="pair-repeat-flag"
@@ -223,7 +210,7 @@ function PartRow({ wId, ctx, sectionName, part, editMode, isOpen, onOpen, getAss
   );
 }
 
-function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, onChange, onDuration, onRequestDelete, onClose }) {
+function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, helperState, onToggleHelper, onChange, onDuration, onRequestDelete, onClose }) {
   const titleRef = useRef(null);
   useFineFocus(titleRef);
   const minutes = parseDuration(part.dur) ?? 1;
@@ -270,6 +257,14 @@ function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, onChange, on
             onChange={(e) => onChange({ time: e.target.value })}
           />
         </label>
+        {helperState && (
+          <div className="mw-field">
+            <span className="mw-field__label">{helperState.label}</span>
+            <button type="button" className={`btn btn--sm mw-helper-btn${helperState.on ? ' btn--danger' : ''}`} onClick={onToggleHelper}>
+              {helperState.on ? `移除${helperState.label}欄位` : `加入${helperState.label}欄位`}
+            </button>
+          </div>
+        )}
         {sectionName === 'ministry' && (
           <label className="mw-field mw-field--wide">
             <span className="mw-field__label">情境</span>
@@ -714,6 +709,10 @@ export default function MidweekWeek({ week, editMode, getAssign, openSheet, upda
           />,
         );
         if (isOpen) {
+          const isPairRole = Boolean(part.roleLabel?.includes('/'));
+          const canTakeSecond = isPairRole || (sectionName === 'ministry' && part.cat === 'ministry');
+          const on = isPairRole && !part.hideHelper;
+          const helperLabel = sectionName === 'ministry' ? '助手' : (part.roleLabel?.split('/')[1] ?? '助手');
           out.push(
             <PartInlineEditor
               key={`editor:${part.id}`}
@@ -721,6 +720,8 @@ export default function MidweekWeek({ week, editMode, getAssign, openSheet, upda
               sectionName={sectionName}
               baseEnd={openEditor.baseEnd}
               currentEnd={shownWeek.closingTime}
+              helperState={canTakeSecond ? { on, label: helperLabel } : null}
+              onToggleHelper={() => toggleHelperSlot(part, sectionName, !on)}
               onChange={(patch) => updateDraftPart(sectionName, part.id, patch)}
               onDuration={(minutes) => stepDuration(sectionName, part, minutes)}
               onRequestDelete={() => requestDelete(part)}
