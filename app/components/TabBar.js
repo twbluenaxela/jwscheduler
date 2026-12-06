@@ -53,7 +53,7 @@ export default function TabBar({ page, setPage, role, onAdmin, canLiterature, ne
     },
   ];
 
-  const visible = items.filter((i) => (i.id !== 'literature' || canLiterature) && (canEdit || (i.id !== 'import' && i.id !== 'people')));
+  const visible = items.filter((i) => (i.id !== 'literature' || canLiterature) && (canEdit || i.id !== 'import'));
   if (isSysadmin && onAdmin) {
     visible.push({
       id: 'admin', label: '管理', isAdmin: true,

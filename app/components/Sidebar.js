@@ -80,7 +80,7 @@ export default function Sidebar({ page, setPage, congName, scheduleStats, role, 
         {congName && <span className="brand__cong">{congName}</span>}
       </div>
       <nav className="navlist">
-        {items.filter((i) => (i.id !== 'literature' || canLiterature) && (canEdit || (i.id !== 'import' && i.id !== 'people'))).map((item) => (
+        {items.filter((i) => (i.id !== 'literature' || canLiterature) && (canEdit || i.id !== 'import')).map((item) => (
           <button
             key={item.id}
             className="navitem"
