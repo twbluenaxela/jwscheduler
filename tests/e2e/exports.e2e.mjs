@@ -780,7 +780,7 @@ test('書刊 S-28 表 downloads the filled official form', { timeout: 300_000 },
     // only the browser path matters (pdf-lib writes object streams, so the byte
     // scanner in helpers.readPdf cannot see /Type /Page).
     readPdf(file);
-    // Nothing in this fixture is missing from the form, so no 表格未列出 banner.
+    // A clean download must not raise any error banner.
     assert.equal(await page.locator('.imp-error').count(), 0);
     assertSilent({ errors, dialogs }, '書刊 S-28 表');
   } finally {
