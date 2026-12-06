@@ -54,7 +54,7 @@ export default function ReimportDialog({
                 className="reimport-option__radio"
               />
               <span className="reimport-option__title">保留之前的修改</span>
-              <span className="reimport-option__desc">已在資料庫的週次不變，只匯入新的週次</span>
+              <span className="reimport-option__desc">已在資料庫的週次維持不變，但空白的詩歌和閱讀經文會自動補上；只匯入新的週次</span>
             </label>
             <label className={`reimport-option reimport-option--danger${mode === 'replace' ? ' reimport-option--selected' : ''}`}>
               <input

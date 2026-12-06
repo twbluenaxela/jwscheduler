@@ -99,3 +99,38 @@ test('clearedAssignments counts added part assignments', () => {
   // x_abc has assign ['丁'] → 1 cleared
   assert.equal(d.clearedAssignments, 1);
 });
+
+// ── blank song/reading backfill ──────────────────────────────────────────────
+// 'keep' never overwrites, but it does fill a blank — the January weeks were
+// imported before the parser read the workbook's songs, so they sat at '' and a
+// re-import used to say 「沒有修改」.
+
+test('diffWeek reports blank songs/reading the EPUB can fill in', () => {
+  const a = { date: '1/7', openSong: '', midSong: '', closeSong: '', reading: '', treasures: [], ministry: [], living: [] };
+  const b = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章', treasures: [], ministry: [], living: [] };
+  const d = diffWeek(a, b);
+  assert.deepEqual(d.filled, ['openSong', 'midSong', 'closeSong', 'reading']);
+  assert.equal(d.hasChanges, true);
+  assert.equal(formatDiffLine('1月 7日', d), '1/7：補上詩歌、補上閱讀經文');
+});
+
+test('formatDiffLine says 補上詩歌 for songs only', () => {
+  const a = { date: '1/7', openSong: '', midSong: '', closeSong: '', treasures: [], ministry: [], living: [] };
+  const b = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', treasures: [], ministry: [], living: [] };
+  assert.equal(formatDiffLine('1月 7日', diffWeek(a, b)), '1/7：補上詩歌');
+});
+
+test('diffWeek offers no fill for a song or reading the week already has', () => {
+  const a = { date: '1/7', openSong: '5', midSong: '128', closeSong: '143', reading: '舊的', treasures: [], ministry: [], living: [] };
+  const b = { date: '1/7', openSong: '21', midSong: '99', closeSong: '7', reading: '新的', treasures: [], ministry: [], living: [] };
+  const d = diffWeek(a, b);
+  assert.deepEqual(d.filled, []);
+  assert.equal(d.hasChanges, false);
+  assert.equal(formatDiffLine('1月 7日', d), '1/7：沒有修改');
+});
+
+test('an unchanged week still says 沒有修改 when nothing is blank', () => {
+  const a = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章', treasures: [mkPart('t0', 'A', '10 分鐘')], ministry: [], living: [] };
+  const b = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章', treasures: [mkPart('t0', 'A', '10 分鐘')], ministry: [], living: [] };
+  assert.equal(formatDiffLine('1月 7日', diffWeek(a, b)), '1/7：沒有修改');
+});
