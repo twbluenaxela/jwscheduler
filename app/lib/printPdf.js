@@ -30,6 +30,30 @@ export function captureBox(node) {
   return { width: Math.ceil(rect.width), height: Math.ceil(rect.height) };
 }
 
+// How much CSS zoom the node's ancestors apply to it (the 週中 card on an iPad /
+// tablet width sits inside `FitToScreen`, which zooms the wrapper to fill the
+// screen). Its on-screen box is its layout box × that zoom.
+//
+// It has to be recovered here because html-to-image copies EVERY element's
+// computed — i.e. UNZOOMED — width/height into the clone: the clone paints the
+// card at its layout size, 1/zoom short of the box it was measured at. That was
+// the 週中 live card capture: a 1160px-wide box painted 999px of card, leaving a
+// 161px dead band down the right and 98px below, with the assignee chips sitting
+// at the end of bars that stopped 161px short of the picture's edge. (The
+// print-stage cards are never zoomed, which is why only the live capture was
+// wrong.)
+//
+// `zoom` is not inherited as a specified value (each element reports its own),
+// so the effective zoom is the product down the chain.
+export function captureScale(node) {
+  let scale = 1;
+  for (let el = node; el; el = el.parentElement) {
+    const zoom = parseFloat(getComputedStyle(el).zoom);
+    if (Number.isFinite(zoom) && zoom > 0) scale *= zoom;
+  }
+  return scale;
+}
+
 const nextFrame = () => new Promise((resolve) => {
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
   else setTimeout(resolve, 0);
@@ -51,6 +75,41 @@ async function settle() {
 
 const sameBox = (a, b) => Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
 
+// The exported picture is a piece of paper or a chat image, not the on-screen
+// object. The node is a `.card` (or `.wk-wrap`): rounded corners, a 1px border
+// and a drop shadow. Photographed as-is those become TRANSPARENT corners in a
+// PNG (Edge/Windows then pastes a black-cornered picture) and a dark line along
+// the edge in every format. The override is applied to the ROOT clone only:
+//   - borderRadius 0          no hole at the corners,
+//   - boxShadow none          no shadow bleeding into the edge,
+//   - borderColor transparent the border keeps its 1px of layout but paints the
+//                             card's own colour (background-clip is border-box),
+//   - margin 0                the node's margin is not part of its box.
+const FLATTEN_ROOT_STYLE = {
+  borderRadius: '0',
+  boxShadow: 'none',
+  borderColor: 'transparent',
+  margin: '0',
+};
+
+// The root-clone style for a capture of `node` at `box`: the flattening above,
+// plus — when the node sits inside a zoomed wrapper — the clone laid out at the
+// node's own layout size and scaled back up, so it paints exactly the measured
+// box instead of a 1/zoom slice of it (see `captureScale`). A plain `transform`
+// (rather than `zoom`) is used so the clone's own box stays the layout box and
+// the picture cannot grow past the foreignObject.
+function captureStyle(node, box) {
+  const scale = captureScale(node);
+  if (scale === 1) return FLATTEN_ROOT_STYLE;
+  return {
+    ...FLATTEN_ROOT_STYLE,
+    width: `${box.width / scale}px`,
+    height: `${box.height / scale}px`,
+    transform: `scale(${scale})`,
+    transformOrigin: '0 0',
+  };
+}
+
 // One attempt, measured at the moment it is taken. html-to-image builds the
 // clone at the size it is given, so that size must be the node's CURRENT box:
 // pass a stale one and the image is a slice of the layout as it used to be —
@@ -58,7 +117,12 @@ const sameBox = (a, b) => Math.abs(a.width - b.width) < 1 && Math.abs(a.height -
 // page's title appears at the bottom.
 async function captureOnce(node, { format, background, quality }) {
   const box = captureBox(node);
-  const opts = { pixelRatio: 2, skipFonts: false, ...box };
+  const opts = {
+    pixelRatio: 2,
+    skipFonts: false,
+    ...box,
+    style: captureStyle(node, box),
+  };
   if (background) opts.backgroundColor = background;
   if (format === 'png') {
     const { toPng } = await import('html-to-image');
@@ -69,19 +133,37 @@ async function captureOnce(node, { format, background, quality }) {
 }
 
 // The ONLY place a DOM node becomes an image, and the only set of html-to-image
-// options. `background` is what gets painted behind the capture — white for a
-// print sheet, the page colour for a chat image, omitted for the live card
-// (which paints its own).
+// options. `background` is what gets painted behind the capture — white paper by
+// default, the page colour for a chat image. White is the default because every
+// export IS a piece of paper: a node whose box lands on a fraction of a pixel
+// (any zoomed layout does) leaves the last row unpainted, and an unpainted row
+// is a transparent hole in a PNG — it pastes as a dark line above the picture's
+// edge in a chat client. Painted paper, it is just the margin.
 //
 // The box is re-checked AFTER each shot: if the node changed size while the
 // capture ran (a font landing, an image decoding), the image no longer matches
 // the node and it is taken again with the settled box.
-async function capture(node, { format = 'jpeg', background, quality = 0.95 } = {}) {
+//
+// While the shot is being taken the document carries `is-exporting`. The
+// picture's bottom edge IS the card's edge, so a separator that lives ON that
+// edge has no business being in it: the 週末 table's last row paints its row
+// rule 1px above the card's bottom, which in the flattened capture read as a
+// stray dark line along the bottom of every JPEG and PDF page. globals.css drops
+// that one rule for `html.is-exporting` only, so the screen is untouched.
+const CAPTURE_CLASS = 'is-exporting';
+
+async function capture(node, { format = 'jpeg', background = '#ffffff', quality = 0.95 } = {}) {
   await settle();
-  const first = await captureOnce(node, { format, background, quality });
-  if (sameBox(first.box, captureBox(node))) return first.dataUrl;
-  await settle();
-  return (await captureOnce(node, { format, background, quality })).dataUrl;
+  const root = document.documentElement;
+  root.classList.add(CAPTURE_CLASS);
+  try {
+    const first = await captureOnce(node, { format, background, quality });
+    if (sameBox(first.box, captureBox(node))) return first.dataUrl;
+    await settle();
+    return (await captureOnce(node, { format, background, quality })).dataUrl;
+  } finally {
+    root.classList.remove(CAPTURE_CLASS);
+  }
 }
 
 export function nodeToJpegDataUrl(node, background) {
