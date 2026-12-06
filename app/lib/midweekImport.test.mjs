@@ -223,6 +223,109 @@ test('applyImport creates a zero-part suspended week (Memorial placeholder) with
   }
 });
 
+// Cleaned-week shape as the import route's cleanWeek builds it (a plain object,
+// no parts/assignments), with overrides for the fields under test.
+const cleanedWeek = (base, overrides = {}) => ({
+  date: base.date, isoDate: base.isoDate, weekStart: base.weekStart, weekStartIso: base.weekStartIso,
+  weekdayPill: '星期三 · 19:30', reading: '', openSong: '', midSong: '', closeSong: '',
+  openSongTime: null, midSongTime: null, closeSongTime: null, openIntroTime: null,
+  closingTime: null, closingDur: null, dateLabel: null,
+  ...overrides,
+});
+
+test('applyImport keep mode fills blank songs/reading and leaves everything else alone', async () => {
+  // The real bug: January weeks were imported before the parser read the songs,
+  // so openSong/midSong/closeSong were ''. 'keep' used to skip the week entirely.
+  const week = {
+    ...existingWeek(),
+    openSong: '', midSong: '', closeSong: '', reading: '',
+    type: 'special', label: '分區監督探訪', openSongTime: '7:40',
+  };
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week, { reading: '以西結書11－12章', openSong: '21', midSong: '128', closeSong: '143' }),
+    parts: incoming([part(1, 't0', 1, 'treasures', '寶藏演講')]),
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item], mode: 'keep' });
+
+  assert.equal(r.results[0].action, 'kept');
+  assert.deepEqual(r.results[0].filled, ['openSong', 'midSong', 'closeSong', 'reading']);
+  assert.deepEqual(r.results[0].clearedSlotIds, []);
+
+  const saved = db.__stores.weeks[0];
+  assert.equal(saved.openSong, '21');
+  assert.equal(saved.midSong, '128');
+  assert.equal(saved.closeSong, '143');
+  assert.equal(saved.reading, '以西結書11－12章');
+
+  // Nothing else moved: not the admin's type/label, not a time, not one part or
+  // assignment.
+  assert.equal(saved.type, 'special');
+  assert.equal(saved.label, '分區監督探訪');
+  assert.equal(saved.openSongTime, '7:40');
+  assert.ok(saved.parts.some((p) => p.partKey === X1));
+  assert.ok(db.__stores.assignments.some((a) => a.slotId === `mw7_${X1}_0`));
+  assert.equal(db.__stores.changeLogs.length, 0);
+});
+
+test('applyImport keep mode never overwrites a non-blank song or reading', async () => {
+  const week = {
+    ...existingWeek(),
+    openSong: '5', midSong: '128', closeSong: '', reading: '舊的閱讀經文',
+  };
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week, { openSong: '21', midSong: '99', closeSong: '143', reading: '新的閱讀經文' }),
+    parts: [],
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item], mode: 'keep' });
+
+  assert.deepEqual(r.results[0].filled, ['closeSong']);
+  const saved = db.__stores.weeks[0];
+  assert.equal(saved.openSong, '5'); // kept
+  assert.equal(saved.midSong, '128'); // kept
+  assert.equal(saved.reading, '舊的閱讀經文'); // kept
+  assert.equal(saved.closeSong, '143'); // the only blank
+});
+
+test('applyImport keep mode writes nothing when there is nothing to fill', async () => {
+  const week = {
+    ...existingWeek(),
+    openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章',
+  };
+  const db = seedDb(week);
+  let writes = 0;
+  const update = db.midweekWeek.update;
+  db.midweekWeek.update = async (args) => { writes++; return update(args); };
+
+  const item = {
+    week: cleanedWeek(week, { openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章' }),
+    parts: incoming([part(1, 't0', 1, 'treasures', '寶藏演講')]),
+  };
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item], mode: 'keep' });
+
+  assert.equal(r.results[0].action, 'kept');
+  assert.deepEqual(r.results[0].filled, []);
+  assert.equal(writes, 0);
+});
+
+test('applyImport replace mode still overwrites songs with the EPUB values', async () => {
+  // The fill is a 'keep'-mode rule; 捨棄 stays "the EPUB wins".
+  const week = { ...existingWeek(), openSong: '5', midSong: '128', closeSong: '143', reading: '舊的' };
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week, { openSong: '21', midSong: '99', closeSong: '7', reading: '新的' }),
+    parts: [],
+  };
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item], mode: 'replace' });
+  assert.equal(r.results[0].action, 'replaced');
+  assert.equal(db.__stores.weeks[0].openSong, '21');
+  assert.equal(db.__stores.weeks[0].midSong, '99');
+  assert.equal(db.__stores.weeks[0].closeSong, '7');
+});
+
 test('applyImport defaults to keep when mode omitted', async () => {
   const week = existingWeek();
   const db = seedDb(week);

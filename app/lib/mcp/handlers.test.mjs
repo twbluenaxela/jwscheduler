@@ -66,3 +66,11 @@ test('search tool returns useful rows in text and cleaned structured data', asyn
   assert.equal(result.structuredContent.data[0].orderable, true);
   assert.equal(result.structuredContent.data[0].specialOrder, false);
 });
+test('find people returns gender and status in the row and the text line', async () => {
+  const ctx = context();
+  ctx.db.person.findMany = async () => [{ id: 1, name: '王秀蘭', serviceGroup: 'E組', groupRole: '組長', gender: 'F', status: 'active' }];
+  const result = await invoke(ctx, 'find_people', { query: '王秀蘭' });
+  assert.deepEqual(result.structuredContent.data[0],
+    { name: '王秀蘭', gender: 'F', status: 'active', group: 'E組', groupRole: '組長' });
+  assert.match(result.content[0].text, /王秀蘭（E組）｜F｜active｜組長/);
+});

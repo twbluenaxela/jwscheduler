@@ -4,22 +4,30 @@
 // choose 保留 vs 捨棄. No DB, no React — fully unit-testable.
 //
 // Shapes:
-//   existing  — a mapped week from the app: { date, treasures:[{id,title,dur,
-//                roleLabel,hideHelper,assign}], ministry:[...], living:[...] }
-//   incoming  — a parsed EPUB week: { date, treasures:[{id,title,dur,
-//                roleLabel,...}], ministry:[...], living:[...] } (no hideHelper
-//                field → treated as not hidden)
+//   existing  — a mapped week from the app: { date, openSong, midSong, closeSong,
+//                reading, treasures:[{id,title,dur,roleLabel,hideHelper,assign}],
+//                ministry:[...], living:[...] }
+//   incoming  — a parsed EPUB week: { date, openSong, midSong, closeSong, reading,
+//                treasures:[{id,title,dur,roleLabel,...}], ministry:[...],
+//                living:[...] } (no hideHelper field → treated as not hidden)
 //
 // `diffWeek(existing, incoming)` returns:
 //   { added: Part[], deleted: Part[], retitled: string[], durChanged: string[],
-//     helperChanged: string[], clearedAssignments: number, hasChanges: boolean }
+//     helperChanged: string[], filled: string[], clearedAssignments: number,
+//     hasChanges: boolean }
+// `filled` lists the blank song/reading fields a 'keep' re-import would fill in
+// (the same rule the importer applies — see FILLABLE_WEEK_FIELDS).
 // `formatDiffLine(date, diff)` returns the Traditional Chinese one-liner, e.g.
 //   "12/3：新增 1 個節目、刪除「會眾研經班」、改了 2 個標題"
+//   "1/7：補上詩歌"
 //   "12/10：沒有修改"
 // `diffImport(existingWeeks, incomingWeeks)` pairs them up and returns
 //   [{ incoming, existing, isNew, diff, line }].
 
+import { blankFieldsToFill } from './midweekImport.mjs';
+
 const SECTIONS = ['treasures', 'ministry', 'living'];
+const SONG_FIELDS = ['openSong', 'midSong', 'closeSong'];
 
 function flatten(week) {
   const out = [];
@@ -89,14 +97,19 @@ export function diffWeek(existing, incoming) {
     }
   }
 
+  // Blank song/reading fields the EPUB can fill in. 'keep' does not overwrite
+  // anything, so this is the one change a 保留 re-import makes to an existing week.
+  const { filled } = blankFieldsToFill(existing, incoming);
+
   const hasChanges =
     added.length > 0 ||
     deleted.length > 0 ||
     retitled.length > 0 ||
     durChanged.length > 0 ||
-    helperChanged.length > 0;
+    helperChanged.length > 0 ||
+    filled.length > 0;
 
-  return { added, deleted, retitled, durChanged, helperChanged, clearedAssignments, hasChanges };
+  return { added, deleted, retitled, durChanged, helperChanged, filled, clearedAssignments, hasChanges };
 }
 
 export function formatDiffLine(date, diff, options = {}) {
@@ -114,6 +127,9 @@ export function formatDiffLine(date, diff, options = {}) {
   if ((d.retitled?.length ?? 0) > 0) parts.push(`改了 ${d.retitled.length} 個標題`);
   if ((d.durChanged?.length ?? 0) > 0) parts.push(`改了 ${d.durChanged.length} 個時長`);
   if ((d.helperChanged?.length ?? 0) > 0) parts.push(`改了 ${d.helperChanged.length} 個助手設定`);
+  const filledSongs = (d.filled ?? []).filter((f) => SONG_FIELDS.includes(f));
+  if (filledSongs.length > 0) parts.push('補上詩歌');
+  if ((d.filled ?? []).includes('reading')) parts.push('補上閱讀經文');
   let line = `${shortDate(date)}：${parts.join('、')}`;
   if (mode === 'replace' && (d.clearedAssignments ?? 0) > 0) {
     line += `（會清除 ${d.clearedAssignments} 個指派）`;

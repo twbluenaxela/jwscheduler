@@ -8,8 +8,16 @@
 // CAT_REQS table with the legacy 主席 tag — it was split into 傳道與生活主席 /
 // 週末聚會主席 / 守望台主持人 and no member carries 主席 anymore.)
 import { CATS } from '../data/index.js';
-import { partTypeOf, effectiveCat, slotCat, FAMILIES, FAMILY_OF } from './partTypes.mjs';
-import { parseCnDate as parseDate, resolveRowDate } from './cnDate.mjs';
+import {
+  partTypeOf,
+  effectiveCat,
+  slotCat,
+  FAMILIES,
+  FAMILY_OF,
+  CROWD_WINDOW_DAYS,
+  MONTHLY_REPEAT_WINDOW_DAYS,
+} from './partTypes.mjs';
+import { parseCnDate as parseDate, resolveRowDate, toIsoDate } from './cnDate.mjs';
 import {
   buildPairIndex,
   partnerPairCounts,
@@ -43,7 +51,8 @@ const ROTATE_GAP_TOLERANCE_DAYS = 7;
 // Year inference lives in cnDate.mjs so the picker (pastHistory) and this
 // engine can never disagree about what 「6月 3日」 means.
 
-// Returns candidates sorted: widest gap desc, then fewest total asc.
+// Returns candidates sorted: widest gap desc, then fewest recent turns asc,
+// then a stable per-week hash (see below).
 // The gap is BIDIRECTIONAL — the distance from `ref` (the slot's meeting date)
 // to the candidate's nearest assignment in EITHER direction. Someone already
 // booked 7 days AFTER the slot is exactly as loaded as someone who served
@@ -53,6 +62,12 @@ const ROTATE_GAP_TOLERANCE_DAYS = 7;
 function historyDate(entry, ref) {
   return resolveRowDate(entry, ref);
 }
+
+// How far either side of `ref` a history entry counts toward a person's LOAD.
+// The loaded history can span a whole service year; counting every entry ever
+// made a brother who carried a heavy summer permanently lose every tie. Load
+// means "how often lately", so only ±180 days counts.
+const LOAD_WINDOW_DAYS = 180;
 
 function nearestAssignmentDays(history, name, ref) {
   const refMs = ref.getTime();
@@ -67,6 +82,19 @@ function nearestAssignmentDays(history, name, ref) {
   return nearest;
 }
 
+// Deterministic string hash (FNV-1a). No Math.random: the same input must always
+// produce the same ranking, but two equally rested, equally loaded candidates
+// rotate from week to week instead of the one stored first in the database
+// winning every single time.
+function hashString(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function rankCandidates(people, tag, gender, history, ref, allHistory = history) {
   const eligible = people.filter(p =>
     p.status === 'active' &&
@@ -75,6 +103,8 @@ function rankCandidates(people, tag, gender, history, ref, allHistory = history)
   );
 
   const refMs = ref.getTime();
+  const loadWin = LOAD_WINDOW_DAYS * 86400000;
+  const refIso = toIsoDate(ref);
   const lastSeen = new Map();
   const nextSeen = new Map();
   const counts = new Map();
@@ -89,7 +119,9 @@ function rankCandidates(people, tag, gender, history, ref, allHistory = history)
       const next = nextSeen.get(h.name);
       if (!next || d < next) nextSeen.set(h.name, d);
     }
-    counts.set(h.name, (counts.get(h.name) ?? 0) + 1);
+    if (Math.abs(d.getTime() - refMs) <= loadWin) {
+      counts.set(h.name, (counts.get(h.name) ?? 0) + 1);
+    }
   }
 
   return eligible
@@ -107,25 +139,26 @@ function rankCandidates(people, tag, gender, history, ref, allHistory = history)
       // consistent notion of "how rested is this person".
       const gap = Math.min(daysSince, daysUntil) + pioneerBonus(p);
       const interval = assignmentIntervalInfo(p, nearestAssignmentDays(allHistory, p.name, ref));
-      return { name: p.name, gap, count: counts.get(p.name) ?? 0, interval };
+      return {
+        name: p.name,
+        gap,
+        count: counts.get(p.name) ?? 0,
+        interval,
+        tie: hashString(`${p.name}|${refIso}`),
+      };
     })
-    .sort((a, b) => Number(Boolean(a.interval)) - Number(Boolean(b.interval)) || b.gap - a.gap || a.count - b.count);
+    .sort((a, b) =>
+      Number(Boolean(a.interval)) - Number(Boolean(b.interval))
+      || b.gap - a.gap
+      || a.count - b.count
+      || a.tie - b.tie
+    );
 }
 
-// Names with an assignment in ANY category within ±CROWD_WINDOW_DAYS of the
-// slot (other than the meeting itself). They are demoted below everyone who is
-// free around that date — but stay pickable, so slots still fill when the
-// whole pool is busy.
-const CROWD_WINDOW_DAYS = 7;
-
-// Assignment families (FAMILIES / FAMILY_OF) live in partTypes.mjs so the
-// manual picker uses the same table. On top of the shared history they get a
-// monthly repeat demotion here (±MONTHLY_REPEAT_WINDOW_DAYS, much wider than the
-// general 7-day crowd window) so the same person doesn't come round twice in a
-// month while others in the pool are still free. Like every rule in this file it
-// is a demotion, never an exclusion — a small pool still fills every slot.
-const MONTHLY_REPEAT_WINDOW_DAYS = 28;
-
+// Names with an assignment in ANY category inside the window (other than the
+// meeting itself). They are demoted below everyone who is free around that date
+// (see demoteCrowded) — but stay pickable, so slots still fill when the whole
+// pool is busy. The default window lives in partTypes.mjs.
 function crowdedNames(entries, ref, windowDays = CROWD_WINDOW_DAYS) {
   const refMs = ref.getTime();
   const win = windowDays * 86400000;
@@ -160,13 +193,20 @@ function pickOne(ranked, used) {
   return null;
 }
 
+// A candidate may lose a pick to a better-rested rival, never to a barely-rested
+// one. Pair variety is a TIEBREAK inside this band of fairness, not a rule that
+// outranks rest: a sister rested 200 days with one past pairing must beat a
+// sister rested 5 days who has never paired.
+const PAIR_GAP_TOLERANCE_DAYS = 28;
+
 // Fairness-first pick with part-type rotation and optional gender preference.
 // - preferG: helper slots prefer the student's gender (S-38: assistant should
 //   be of the same sex) but fall back to anyone rather than leave a blank.
 // - type/role: among the top ROTATE_WINDOW by fairness, pick whoever has gone
 //   longest without this specific (type, role) — never-done beats any date.
-// - pairedCounts: all-history partnership totals; the least-used available pair
-//   wins. pairedRecently breaks count ties away from a recent repeat.
+// - pairedCounts: partnership totals; within the rest tolerance the least-used
+//   available pair wins. pairedRecently breaks count ties away from a recent
+//   repeat.
 function pickRotated(ranked, used, {
   type,
   role,
@@ -195,10 +235,19 @@ function pickRotated(ranked, used, {
     const free = avail.filter(c => !crowded.has(c.name));
     if (free.length) avail = free;
   }
-  // Partnership balance is based on ALL loaded history. Prefer a never-used
-  // pair; if every option is a repeat, prefer the least-used pairing. This is
-  // still a demotion rather than an exclusion because the minimum is taken
-  // from the candidates that actually remain available.
+  if (!avail.length) return null;
+  // Pair variety only applies inside the rest tolerance: anyone genuinely much
+  // better rested than the best available candidate is dropped BEFORE the
+  // partnership filters run, so a past pairing can never cost someone a pick
+  // against a barely-rested rival. `avail` is in fairness order, so avail[0]
+  // holds the best gap; restPool is never empty (avail[0] qualifies itself).
+  const restFloor = avail[0].gap - PAIR_GAP_TOLERANCE_DAYS;
+  const restPool = avail.filter(c => c.gap >= restFloor);
+  avail = restPool;
+  // Partnership balance. Prefer a never-used pair; if every option is a repeat,
+  // prefer the least-used pairing. This is still a demotion rather than an
+  // exclusion because the minimum is taken from the candidates that actually
+  // remain available.
   if (pairedCounts) {
     const minCount = Math.min(...avail.map(c => pairedCounts.get(c.name) ?? 0));
     avail = avail.filter(c => (pairedCounts.get(c.name) ?? 0) === minCount);
@@ -311,7 +360,9 @@ export function suggestMidweekWeek(people, week, existingAssignments, pastHistor
 
   const crowded = crowdedNames(pastHistory, ref);
   // Per-FAMILY monthly repeat sets — a 朗讀 turn last week must not demote a
-  // ministry candidate (and vice versa); only same-family load counts.
+  // ministry candidate (and vice versa); only same-family load counts. The
+  // ±MONTHLY_REPEAT_WINDOW_DAYS window and the 7-day crowd window live in
+  // partTypes.mjs so the manual picker uses the very same numbers.
   const monthlyByFamily = Object.fromEntries(
     Object.entries(FAMILIES).map(([fam, cats]) => [
       fam,
@@ -357,9 +408,29 @@ export function suggestMidweekWeek(people, week, existingAssignments, pastHistor
     if (name) result[slotId] = name;
   };
 
-  suggest(`${wId}_chairman`,   'chairman');
-  suggest(`${wId}_openPrayer`, 'prayer');
-  suggest(`${wId}_closePrayer`, 'prayer');
+  // Fill the TIGHTEST pools first. Filling in programme order let the early
+  // slots consume the best-rested people before the narrow pools (e.g. the few
+  // 傳道示範 sisters) were reached, so those slots got leftovers. Every slot is
+  // still filled — this only decides the ORDER, so the small pool gets first
+  // pick of the people it alone can use.
+  const poolSize = (catKey) => {
+    const req = CAT_REQS[catKey];
+    if (!req) return 0;
+    let n = 0;
+    for (const p of people) {
+      if (p.status !== 'active') continue;
+      if (!(p.quals ?? []).includes(req.tag)) continue;
+      if (req.g !== 'any' && p.g !== req.g) continue;
+      if (used.has(p.name)) continue;
+      n++;
+    }
+    return n;
+  };
+  const units = [
+    { size: poolSize('chairman'), run: () => suggest(`${wId}_chairman`, 'chairman') },
+    { size: poolSize('prayer'), run: () => suggest(`${wId}_openPrayer`, 'prayer') },
+    { size: poolSize('prayer'), run: () => suggest(`${wId}_closePrayer`, 'prayer') },
+  ];
 
   for (const section of ['treasures', 'ministry', 'living']) {
     for (const part of week[section] ?? []) {
@@ -367,27 +438,44 @@ export function suggestMidweekWeek(people, week, existingAssignments, pastHistor
       const isDemo = part.cat === 'ministry' && String(part.roleLabel ?? '').includes('/');
       const slot0 = `${wId}_${part.id}_0`;
       const slot1 = `${wId}_${part.id}_1`;
-      // Pair variety applies to 傳道示範 demos only. When the helper is already
-      // set (the admin filled it, or is re-running ✦ on a half-filled part) the
-      // STUDENT pick avoids her past partners too, not just the other way round.
-      suggest(slot0, effectiveCat(part), {
-        type, role: '0',
-        pairWith: isDemo ? existingAssignments[slot1] || null : null,
+      // The student slot runs before its helper in the same unit, because the
+      // helper's gender preference and pairing history depend on who it got.
+      // A pair unit is as narrow as its narrower half.
+      const hasHelper = String(part.roleLabel ?? '').includes('/') && !part.hideHelper;
+      const size = hasHelper
+        ? Math.min(poolSize(effectiveCat(part)), poolSize(slotCat(part, '1')))
+        : poolSize(effectiveCat(part));
+      units.push({
+        size,
+        run: () => {
+          // Pair variety applies to 傳道示範 demos only. When the helper is
+          // already set (the admin filled it, or is re-running ✦ on a half-filled
+          // part) the STUDENT pick avoids her past partners too, not just the
+          // other way round.
+          suggest(slot0, effectiveCat(part), {
+            type, role: '0',
+            pairWith: isDemo ? existingAssignments[slot1] || null : null,
+          });
+          // A hidden helper (`hideHelper`) is not part of this week's programme —
+          // the card renders no second slot for it — so suggesting someone for it
+          // would let 「接受全部」 assign a person to a slot nobody can see or clear.
+          if (hasHelper) {
+            // Helper prefers the student's gender (S-38); CBS reader has its own pool.
+            const student = existingAssignments[slot0] || result[slot0];
+            const preferG = part.cat === 'ministry' ? genderOf(student) ?? null : null;
+            suggest(slot1, slotCat(part, '1'), {
+              type, role: '1', preferG,
+              pairWith: isDemo ? student || null : null,
+            });
+          }
+        },
       });
-      // A hidden helper (`hideHelper`) is not part of this week's programme —
-      // the card renders no second slot for it — so suggesting someone for it
-      // would let 「接受全部」 assign a person to a slot nobody can see or clear.
-      if (String(part.roleLabel ?? '').includes('/') && !part.hideHelper) {
-        // Helper prefers the student's gender (S-38); CBS reader has its own pool.
-        const student = existingAssignments[slot0] || result[slot0];
-        const preferG = part.cat === 'ministry' ? genderOf(student) ?? null : null;
-        suggest(slot1, slotCat(part, '1'), {
-          type, role: '1', preferG,
-          pairWith: isDemo ? student || null : null,
-        });
-      }
     }
   }
+
+  // Stable sort: equal pools keep the original (programme) order.
+  units.sort((a, b) => a.size - b.size);
+  for (const unit of units) unit.run();
 
   return result;
 }

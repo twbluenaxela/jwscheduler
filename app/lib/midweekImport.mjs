@@ -24,6 +24,29 @@ export function isAddedPartKey(partKey) {
   return typeof partKey === 'string' && partKey.startsWith(ADDED_PART_PREFIX);
 }
 
+// Fields a 'keep' re-import may FILL IN. Only ever blank → value: a non-empty
+// value belongs to the admin (or to an earlier, better import) and is never
+// overwritten — that is what 'replace' is for. Defined here, next to the write
+// that uses it, and imported by reimportDiff.mjs so the dialog cannot promise
+// something the importer will not do.
+export const FILLABLE_WEEK_FIELDS = ['openSong', 'midSong', 'closeSong', 'reading'];
+
+const isBlank = (value) => value == null || String(value).trim() === '';
+
+// { filled: ['openSong', …], data: { openSong: '21', … } } for the fields that
+// are blank in the DB week and present in the incoming one.
+export function blankFieldsToFill(existing, incoming) {
+  const filled = [];
+  const data = {};
+  for (const field of FILLABLE_WEEK_FIELDS) {
+    if (!isBlank(existing?.[field])) continue;
+    if (isBlank(incoming?.[field])) continue;
+    data[field] = incoming[field];
+    filled.push(field);
+  }
+  return { filled, data };
+}
+
 // Assignment IDs of this week whose part no longer exists after the import.
 // `finalKeys` is every partKey the week will have. Chairman/prayer slots and
 // anything that does not parse as a midweek slot are never touched.
@@ -103,8 +126,17 @@ export async function applyImport(tx, { congregationId, actorName, weeks, mode =
     });
 
     if (existing && mode === 'keep') {
+      // 'keep' used to skip the week entirely. That meant a week imported before
+      // the parser could read the workbook's songs kept its empty 詩歌 forever,
+      // and a re-import said 「沒有修改」. Fill ONLY blanks, and only for the
+      // fields where a blank is obviously a gap rather than a decision — never
+      // parts, assignments, type/label or times.
+      const { filled, data } = blankFieldsToFill(existing, item.week);
+      if (filled.length) {
+        await tx.midweekWeek.update({ where: { id: existing.id }, data });
+      }
       ids.push(existing.id);
-      results.push({ isoDate: item.week.isoDate, action: 'kept', clearedSlotIds: [] });
+      results.push({ isoDate: item.week.isoDate, action: 'kept', filled, clearedSlotIds: [] });
       continue;
     }
 

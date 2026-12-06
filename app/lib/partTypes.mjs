@@ -46,6 +46,21 @@ export function slotCat(part, slotIdx) {
   return effectiveCat(part);
 }
 
+// ── Shared demotion windows ──────────────────────────────────────────────────
+// ONE set of windows for both entry points to the same decision (the ✦ engine in
+// suggest.js and the manual picker in candidates.mjs), so they can never drift
+// apart on what counts as "too recent".
+
+// An assignment in ANY category within ±CROWD_WINDOW_DAYS of the slot being
+// filled makes that person crowded: they are demoted below everyone who is free
+// around that date, but stay pickable so slots still fill from a small pool.
+export const CROWD_WINDOW_DAYS = 7;
+
+// Ministry student practice and 朗讀 duties additionally demote anyone with a
+// turn in the same FAMILY within ±MONTHLY_REPEAT_WINDOW_DAYS (member feedback:
+// 學生練習安排整個月份內人員盡量不要重複). A demotion, never an exclusion.
+export const MONTHLY_REPEAT_WINDOW_DAYS = 28;
+
 // ── Assignment families ──────────────────────────────────────────────────────
 // Some cats are, in the members' eyes, "the same kind of turn", so they share
 // ONE recency history: "when did this person last do anything in this family",

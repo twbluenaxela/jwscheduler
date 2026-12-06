@@ -99,3 +99,35 @@ test('the 先驅 nudge is the same in the picker as in the engine', () => {
   ];
   assert.equal(suggestMidweekWeek(people, week, {}, engineHistory, REF)['mw1_t0_0'], '乙');
 });
+
+test('an assignment 10 days away is neither crowded nor recent in either entry point', () => {
+  // The shared CROWD_WINDOW_DAYS (7) — not a literal 14 — decides both. A person
+  // who served 10 days from the slot is not "recent" to the picker, not "busy
+  // nearby" to the picker, and not crowded to the engine.
+  const people = [brother('甲', ['傳道與生活主席']), brother('乙', ['傳道與生活主席'])];
+
+  // 1) The picker: 甲 chaired 10 days after the slot. recent/soon are per-cat,
+  //    so this is exactly the check that used to fire at < 14 and demote him.
+  const weeks = [
+    { id: 10, date: '7月 11日', treasures: [], ministry: [], living: [] }, // 10 days after REF
+    { id: 11, date: '7月 1日', treasures: [], ministry: [], living: [] },  // the slot being filled
+  ];
+  const hist = buildPastHistory(weeks, { 'mw10_chairman': '甲' }, [], REF);
+  const jia = buildCandidates(people, 'chairman', false, 2, hist).find(c => c.n === '甲');
+  assert.equal(jia.soon, false, '10 days away is outside the shared crowd window');
+  assert.equal(jia.recent, false);
+  assert.equal(jia.busyNearby, false);
+
+  // 2) The engine, on the same evidence: 甲 never chaired but has a prayer part
+  //    10 days out. Crowding is any-category there, and only a ±7 window may
+  //    demote him — 乙 chaired 50 days ago, so 甲 keeps the longer gap.
+  const engineHistory = [
+    { name: '甲', cat: 'prayer', isoDate: '2026-07-11' },
+    { name: '乙', cat: 'chairman', isoDate: '2026-05-12' },
+  ];
+  assert.equal(
+    suggestMidweekWeek(people, weeks[1], {}, engineHistory, REF)['mw11_chairman'],
+    '甲',
+    'the engine and the picker agree that 10 days away is not crowded',
+  );
+});

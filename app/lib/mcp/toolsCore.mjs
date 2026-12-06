@@ -50,7 +50,8 @@ return [
   }),
   definition('find_people', '尋找會眾成員 find people group', { query: string('姓名'), group: string('小組') }, [], async (ctx, a) => {
     const rows = (await people(ctx)).filter((p) => (!a.query || p.name.includes(a.query)) && (!a.group || p.serviceGroup === a.group));
-    return output(`找到 ${rows.length} 位成員`, rows.map(({ name, serviceGroup, groupRole }) => ({ name, group: serviceGroup, groupRole })));
+    return output(`找到 ${rows.length} 位成員`, rows.map(({ name, gender, status, serviceGroup, groupRole }) =>
+      ({ name, gender, status, group: serviceGroup, groupRole })));
   }),
   definition('get_person_literature', '查詢個人書刊 subscriptions requests deliveries', personField, ['person'], async (ctx, a) => {
     const p = await person(ctx, a.person);

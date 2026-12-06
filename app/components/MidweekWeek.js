@@ -48,7 +48,7 @@ function WhoSlot({ slotId, catKey, ctxLabel, defaultName, getAssign, openSheet, 
   );
 }
 
-function PairSlot({ baseId, catKeys, ctxLabel, defaultNames, roleLabels, getAssign, openSheet, getSuggestion, onAccept, onClear, secondOpts }) {
+function PairSlot({ baseId, catKeys, ctxLabel, defaultNames, roleLabels, getAssign, openSheet, getSuggestion, onAccept, onClear, secondOpts, repeat, mixed }) {
   const [label0, label1] = roleLabels ?? ['', '助手'];
   const ghostProps = { getSuggestion, onAccept, onClear };
   return (
@@ -73,6 +73,20 @@ function PairSlot({ baseId, catKeys, ctxLabel, defaultNames, roleLabels, getAssi
         slotOpts={secondOpts}
         {...ghostProps}
       />
+      {repeat && (
+        <span
+          className="pair-repeat-flag"
+          title={`${repeat.a} 與 ${repeat.b} 在 ${repeat.nearestDays} 天${repeat.future ? '後' : '前'}搭配過（共 ${repeat.count} 次）`}
+        >⚠</span>
+      )}
+      {/* S-38: the 助手 should be the student's gender (family excepted). A flag
+          asks the admin to confirm; it never blocks or re-assigns. */}
+      {mixed && (
+        <span
+          className="pair-repeat-flag pair-mixed-flag"
+          title={`${mixed.a} 與 ${mixed.b} 性別不同，請確認是否為家人`}
+        >⚠</span>
+      )}
     </span>
   );
 }
@@ -85,7 +99,7 @@ function RowMain({ as, className, onClick, label, editKey, children }) {
   return <Tag className={`row__main${className ? ` ${className}` : ''}`} {...props}>{children}</Tag>;
 }
 
-function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet, getSuggestion, onAccept, onClear, toggleHelperSlot }) {
+function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet, getSuggestion, onAccept, onClear, toggleHelperSlot, pairRepeats, pairMixed }) {
   const isPairRole = Boolean(part.roleLabel?.includes('/'));
   const roleLabels = part.roleLabel?.split('/') ?? [];
   const isPair = isPairRole && !part.hideHelper;
@@ -95,6 +109,10 @@ function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet
   const helperLabel = sectionName === 'ministry' ? '助手' : (roleLabels[1] ?? '助手');
   const baseId = `${wId}_${part.id}`;
   const ctxLabel = partContext(ctx, part, sectionName === 'ministry');
+  // Either half of a repeated pair resolves to the same entry.
+  const repeat = pairRepeats?.get(`${baseId}_0`) ?? pairRepeats?.get(`${baseId}_1`) ?? null;
+  // …and the same for a mixed-gender pair (S-38).
+  const mixed = pairMixed?.get(`${baseId}_0`) ?? pairMixed?.get(`${baseId}_1`) ?? null;
 
   const addHelper = () => {
     const after = sectionName === 'ministry'
@@ -129,6 +147,8 @@ function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet
           onAccept={onAccept}
           onClear={onClear}
           secondOpts={secondOpts}
+          repeat={repeat}
+          mixed={mixed}
         />
       ) : (
         <WhoSlot
@@ -157,7 +177,7 @@ function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet
   );
 }
 
-function PartRow({ wId, ctx, sectionName, part, editMode, isOpen, onOpen, getAssign, openSheet, getSuggestion, onAccept, onClear, toggleHelperSlot }) {
+function PartRow({ wId, ctx, sectionName, part, editMode, isOpen, onOpen, getAssign, openSheet, getSuggestion, onAccept, onClear, toggleHelperSlot, pairRepeats, pairMixed }) {
   return (
     <div className={`row${isOpen ? ' row--open' : ''}`} data-part-key={part.id}>
       <RowMain
@@ -182,6 +202,8 @@ function PartRow({ wId, ctx, sectionName, part, editMode, isOpen, onOpen, getAss
           part={part} wId={wId} ctx={ctx} sectionName={sectionName} editMode={editMode}
           getAssign={getAssign} openSheet={openSheet} getSuggestion={getSuggestion}
           onAccept={onAccept} onClear={onClear} toggleHelperSlot={toggleHelperSlot}
+          pairRepeats={pairRepeats}
+          pairMixed={pairMixed}
         />
       </span>
     </div>
@@ -398,7 +420,7 @@ function SmallInlineEditor({ label, value, onChange, onClose, multiline, type = 
   );
 }
 
-export default function MidweekWeek({ week, editMode, getAssign, openSheet, updateMidweekWeek, addMidweekPart, deleteMidweekPart, cardRef, getSuggestion, onAccept, onClear, clearSlot, onFinishEdit }) {
+export default function MidweekWeek({ week, editMode, getAssign, openSheet, updateMidweekWeek, addMidweekPart, deleteMidweekPart, cardRef, getSuggestion, onAccept, onClear, clearSlot, onFinishEdit, pairRepeats, pairMixed }) {
   const wId = `mw${week.id}`;
   const ctx = week.date;
   const [draftWeek, setDraftWeek] = useState(week);
@@ -674,6 +696,8 @@ export default function MidweekWeek({ week, editMode, getAssign, openSheet, upda
             onAccept={onAccept}
             onClear={onClear}
             toggleHelperSlot={toggleHelperSlot}
+            pairRepeats={pairRepeats}
+            pairMixed={pairMixed}
           />,
         );
         if (isOpen) {

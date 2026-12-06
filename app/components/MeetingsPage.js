@@ -424,7 +424,7 @@ export default function MeetingsPage({
   weekendFilter, setWeekendFilter, weekendRows,
   weekendEditMode, setWeekendEditMode, weekendExportOpen, setWeekendExportOpen,
   addWeekendRow, deleteWeekendRow, updateWeekendRow, persistWeekendField,
-  getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, setPage,
+  getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, setPage, pairRepeats, pairMixed,
   getSuggestion, onAccept, onClear,
   suggestions = {}, fetchMidweekSuggestions, acceptAllSuggestions, clearSuggestions,
   fetchWeekendSuggestions, canEdit = true,
@@ -543,6 +543,8 @@ export default function MeetingsPage({
                   onClear={onClear}
                   clearSlot={clearSlot}
                   onFinishEdit={finishEdit}
+                  pairRepeats={pairRepeats}
+                  pairMixed={pairMixed}
                 />
               </FitToScreen>
               {/* The PDF capture: a read-only copy of THIS week at print width,

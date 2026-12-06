@@ -131,13 +131,14 @@ test('monthly repeat demotion: a ministry student practice 12 days ago (outside 
 });
 
 test('monthly repeat demotion does not leak into unrelated categories', () => {
-  // Both are tied on chairman history (neither has ever chaired), so with no
-  // leakage the stable sort keeps 甲 first. 甲 also has a ministry-cat entry
-  // 12 days ago — inside the ministry monthly window but outside the 7-day
-  // crowd window — which must NOT bleed into the (unrelated) chairman pick.
+  // 甲 never chaired; 乙 chaired 100 days ago. So fairness alone picks 甲. 甲
+  // also has a ministry-cat entry 12 days ago — inside the ministry monthly
+  // window but outside the 7-day crowd window — which must NOT bleed into the
+  // (unrelated) chairman pick. If it leaked, 甲 would drop below 乙.
   const people = [brother('甲', ['傳道與生活主席']), brother('乙', ['傳道與生活主席'])];
   const history = [
     { name: '甲', cat: 'ministry', date: '6月 19日', type: '初次交談', role: '0' },
+    { name: '乙', cat: 'chairman', date: '3月 23日' },
   ];
   const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF);
   assert.equal(res['mw1_chairman'], '甲', 'a ministry-only monthly-repeat entry must not demote 甲 for chairman');
@@ -408,8 +409,12 @@ test('an older pairing still counts when balancing all-time pair distribution', 
   const history = [
     // 甲 + 乙 served together on 12月 31日 — 183 days from REF, just outside the
     // 180-day window (the ±6-month year inference caps how far a date can land).
+    // 乙 also practised alone on 5月 2日, so he and 丙 are EQUALLY rested (60
+    // days) and the rest tolerance (PAIR_GAP_TOLERANCE_DAYS) cannot decide: only
+    // the all-time pairing count can, which is what this pins.
     { name: '甲', cat: 'ministry', date: '12月 31日', type: '初次交談', role: '0', pairId: 'w1_m0' },
     { name: '乙', cat: 'ministry', date: '12月 31日', type: '初次交談', role: '1', pairId: 'w1_m0' },
+    { name: '乙', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '0' },
     { name: '丙', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '0', pairId: 'w9_m1' },
     { name: '丁', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '1', pairId: 'w9_m1' },
   ];
@@ -456,8 +461,9 @@ test('a recent 研經班朗讀 counts against a brother for 經文朗讀 (朗讀
 
 test('朗讀 and ministry families are independent (a 朗讀 turn does not demote a ministry pick)', () => {
   // 甲 read 12 days ago — inside the monthly window for the 朗讀 family, but
-  // that must not bleed into the (separate) 用心準備傳道工作 family. Neither
-  // brother has ever done ministry practice, so the stable order keeps 甲 first.
+  // that must not bleed into the (separate) 用心準備傳道工作 family. 甲 has never
+  // practised ministry, 乙 practised 100 days ago, so fairness alone picks 甲;
+  // if the 朗讀 entry leaked into the ministry monthly set 甲 would be demoted.
   const week = {
     id: 12, treasures: [], living: [],
     ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手', title: '初次交談 — 向住戶作見證' }],
@@ -466,7 +472,10 @@ test('朗讀 and ministry families are independent (a 朗讀 turn does not demot
     brother('甲', ['傳道示範', '經文朗讀']),
     brother('乙', ['傳道示範']),
   ];
-  const history = [{ name: '甲', cat: 'reading', date: '6月 19日' }]; // 12 days before REF
+  const history = [
+    { name: '甲', cat: 'reading', date: '6月 19日' },  // 12 days before REF
+    { name: '乙', cat: 'ministry', date: '3月 23日' }, // 100 days before REF
+  ];
   const res = suggestMidweekWeek(people, week, {}, history, REF);
   assert.equal(res['mw12_m0_0'], '甲', 'a 朗讀 entry must not demote 甲 for ministry practice');
 });
@@ -577,3 +586,148 @@ test('a hidden helper (hideHelper) is never suggested a name', () => {
   assert.ok(res['mw9_m0_0'], 'the student slot is still suggested');
   assert.equal(res['mw9_m0_1'], undefined, 'the hidden helper slot must stay empty');
 });
+
+// ── pair variety must not beat rest (PAIR_GAP_TOLERANCE_DAYS) ────────────────
+
+// ISO date a given number of days from REF — used where a test needs a date the
+// ±6-month Chinese-string inference cannot express (e.g. 200 days back).
+const isoFromRef = (days) => {
+  const d = new Date(REF);
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const demoWeek = (id) => ({
+  id, treasures: [], living: [],
+  ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手', title: '初次交談 — 向住戶作見證' }],
+});
+
+test('pair variety does not beat rest: a 200-day-rested repeat wins over a 5-day-rested first-timer', () => {
+  // 乙 served with 甲 once, 200 days ago — outside the 180-day repeat window, so
+  // only the all-time pairing count is at stake. 丙 practised 5 days ago, so he
+  // is far less rested. Old engine: 丙 (0 pairings) beat 乙 (1 pairing). Pair
+  // variety is now a tiebreak only inside the ±28-day rest band, so 乙 wins.
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
+  const history = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '丙', cat: 'ministry', isoDate: isoFromRef(-5), type: '初次交談', role: '0' },
+    // 乙 also has a prayer part 5 days out, so BOTH candidates are crowded and
+    // the ±7-day crowd rule cannot decide this — only rest vs pairing can.
+    { name: '乙', cat: 'prayer', isoDate: isoFromRef(5) },
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(40), { 'mw40_m0_0': '甲' }, history, REF);
+  assert.equal(res['mw40_m0_1'], '乙', '200 days of rest outranks a fresh pairing with 甲');
+});
+
+test('among two equally rested candidates the never-paired one still wins', () => {
+  // 乙 and 丙 both practised 100 days ago (same gap → same rest band), so the
+  // pairing count is the only thing left to decide — and it must still prefer
+  // the fresh 甲+丙 pairing over the repeat 甲+乙.
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
+  const history = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-100), type: '初次交談', role: '1' },
+    { name: '丙', cat: 'ministry', isoDate: isoFromRef(-100), type: '初次交談', role: '1' },
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(41), { 'mw41_m0_0': '甲' }, history, REF);
+  assert.equal(res['mw41_m0_1'], '丙', 'equally rested → the never-used pairing wins');
+});
+
+test('when every candidate in the rest pool is a repeat the slot still fills', () => {
+  // 乙 and 丙 have both served with 甲, and 乙 is much the better rested — a
+  // demotion, never an exclusion, so the helper slot is still filled.
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
+  const history = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-160), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-160), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-60), type: '初次交談', role: '0', pairId: 'p2' },
+    { name: '丙', cat: 'ministry', isoDate: isoFromRef(-60), type: '初次交談', role: '1', pairId: 'p2' },
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(42), { 'mw42_m0_0': '甲' }, history, REF);
+  assert.equal(res['mw42_m0_1'], '乙', 'every rest-pool candidate is a repeat — the slot still fills');
+});
+
+// ── tightest pool first ──────────────────────────────────────────────────────
+
+test('the narrowest pool is filled first and gets the best-rested person', () => {
+  // 丙 alone holds 禱告, but is also a 傳道與生活主席 brother, and is the only
+  // candidate who has never served. Filling in programme order (chairman first)
+  // would spend 丙 on the chairman slot and leave the prayer pool empty; the
+  // tightest pool (prayer, size 1) now runs first, so 丙 takes the prayer slot
+  // and the wider chairman pool falls back to its best-rested brother.
+  const people = [
+    brother('甲', ['傳道與生活主席']),
+    brother('乙', ['傳道與生活主席']),
+    brother('丙', ['傳道與生活主席', '禱告']),
+  ];
+  const history = [
+    { name: '甲', cat: 'chairman', date: '6月 11日' }, // 20 days before REF
+    { name: '乙', cat: 'chairman', date: '5月 22日' }, // 40 days before REF
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF);
+  assert.equal(res['mw1_openPrayer'], '丙', 'the one-man prayer pool must get first pick');
+  assert.equal(res['mw1_chairman'], '乙', 'chairman comes from the remaining brothers');
+});
+
+test('when pools are equal the previous order is kept (chairman first)', () => {
+  // Both pools hold the same two brothers, so the stable sort must keep the
+  // original unit order: chairman is filled first and gets the best-rested man.
+  const people = [brother('甲', ['傳道與生活主席', '禱告']), brother('乙', ['傳道與生活主席', '禱告'])];
+  const history = [{ name: '乙', cat: 'chairman', date: '5月 22日' }]; // 40 days before REF
+  const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF);
+  assert.equal(res['mw1_chairman'], '甲', 'chairman still runs before the prayers');
+  assert.equal(res['mw1_openPrayer'], '乙');
+});
+
+// ── load-aware, non-biased tiebreaks ─────────────────────────────────────────
+
+test('an equally rested but heavier-load candidate loses the tie', () => {
+  // Both last served 100 days ago, but 甲 carried 4 turns inside ±180 days and
+  // 乙 only 1 — load is measured over six months, not the whole loaded history.
+  const people = [brother('甲', ['傳道與生活主席']), brother('乙', ['傳道與生活主席'])];
+  const history = [
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-100) },
+    { name: '乙', cat: 'chairman', isoDate: isoFromRef(-100) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-150) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-160) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-170) },
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF);
+  assert.equal(res['mw1_chairman'], '乙', 'same gap, lower six-month load wins');
+});
+
+test('load counts only the last six months, not the whole loaded history', () => {
+  // Both last served 100 days ago, so the gap ties. 甲 carries three extra
+  // turns, all more than 180 days back; 乙 carries one at 150 days. Counting
+  // ±180 days gives 甲 1 and 乙 2 → 甲 wins. Counting the whole history would
+  // give 甲 4 and 乙 2 → 乙, so this pins the window itself, from both sides.
+  const people = [brother('甲', ['傳道與生活主席']), brother('乙', ['傳道與生活主席'])];
+  const history = [
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-100) },
+    { name: '乙', cat: 'chairman', isoDate: isoFromRef(-100) },
+    { name: '乙', cat: 'chairman', isoDate: isoFromRef(-150) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-200) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-260) },
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-300) },
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF);
+  assert.equal(res['mw1_chairman'], '甲', 'turns older than six months do not count as recent load');
+  // …and the same input still gives the same answer.
+  assert.equal(suggestMidweekWeek(people, emptyWeek, {}, history, REF)['mw1_chairman'], '甲');
+});
+
+test('ties rotate across weeks instead of always following list order', () => {
+  // Four never-served brothers, so every ranking key ties and only the
+  // deterministic per-week hash decides. No single name may win every week —
+  // that would mean the engine is still just reading database order.
+  const people = ['甲', '乙', '丙', '丁'].map(name => brother(name, ['傳道與生活主席']));
+  const winners = new Set();
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(2026, 6, 1 + i * 7);
+    winners.add(suggestMidweekWeek(people, emptyWeek, {}, [], d)['mw1_chairman']);
+  }
+  assert.ok(winners.size >= 2, `expected more than one winner across 8 weeks, got ${[...winners]}`);
+});
+

@@ -1,6 +1,6 @@
 'use client';
 import { fetchRetry } from './lib/fetchRetry.mjs';
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useAuth, getToken } from './lib/auth-context';
 import { useRouter } from 'next/navigation';
 import Sidebar from './components/Sidebar';
@@ -18,7 +18,7 @@ import Toast from './components/Toast';
 import { midweekWeeks as seedWeeks, weekendData as seedWeekendData } from './data/index';
 import { buildPastHistory, slotRefDate } from './lib/pastHistory.mjs';
 import { parseIsoDate, toIsoDate, resolveRowDate } from './lib/cnDate.mjs';
-import { buildPairIndex, collectMidweekPairs, counterpartName } from './lib/pairHistory.mjs';
+import { buildPairIndex, collectMidweekPairs, counterpartName, findRepeatPairs, findMixedGenderPairs } from './lib/pairHistory.mjs';
 import { syncWeeksToDrive } from './lib/driveSync';
 import { isMidweekSuspended } from './lib/weekType.mjs';
 
@@ -771,7 +771,33 @@ export default function App({ initialPage = 'meetings' }) {
     onClear: useCallback((slotId) => setSuggestions(prev => { const n = { ...prev }; delete n[slotId]; return n; }), []),
   };
 
-  const sharedProps = { getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, ...ghostProps };
+  // 學生/助手 pair repeats for the whole schedule, keyed by BOTH slot ids so the
+  // card can flag the pair from either half (the candidate sheet only warns
+  // while a slot is being picked, so nothing flagged it after a half changed).
+  const pairRepeats = useMemo(() => {
+    const map = new Map();
+    for (const entry of findRepeatPairs(midweekWeeks, assignments)) {
+      map.set(entry.slotId0, entry);
+      map.set(entry.slotId1, entry);
+    }
+    return map;
+  }, [midweekWeeks, assignments]);
+
+  // S-38: a 助手 should be the same sex as the 學生 (family members are the
+  // documented exception, and we hold no family data), so a mixed pair is
+  // flagged on the card for the admin to confirm. Keyed by both halves like
+  // pairRepeats. `people` rows carry the gender as `g` (M/F).
+  const pairMixed = useMemo(() => {
+    const genderOf = new Map(people.map(p => [p.name, p.g]));
+    const map = new Map();
+    for (const entry of findMixedGenderPairs(midweekWeeks, assignments, genderOf)) {
+      map.set(entry.slotId0, entry);
+      map.set(entry.slotId1, entry);
+    }
+    return map;
+  }, [midweekWeeks, assignments, people]);
+
+  const sharedProps = { getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, pairRepeats, pairMixed, ...ghostProps };
   const weekendProps = { weekendRows, weekendEditMode, setWeekendEditMode, weekendExportOpen, setWeekendExportOpen, addWeekendRow, deleteWeekendRow, updateWeekendRow, persistWeekendField, fetchWeekendSuggestions };
 
   const scheduleStats = (() => {

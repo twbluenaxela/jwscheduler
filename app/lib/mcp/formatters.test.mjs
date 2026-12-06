@@ -2,6 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatResult, cleanResult } from './formatters.mjs';
 
+test('find people shows gender and status beside the group', () => {
+  const rows = [{ name: '王直子', group: 'E組', gender: 'F', status: 'active' },
+    { name: '王小明', group: 'F組', gender: 'M', status: 'active', groupRole: '組長' }];
+  const text = formatResult('find_people', '找到 2 位成員', rows);
+  assert.match(text, /王直子（E組）｜F｜active/);
+  assert.match(text, /王小明（F組）｜M｜active｜組長/);
+});
+
 test('inventory text highlights activity and limits uncounted codes, while structured data retains every line', () => {
   const rows = [
     { publication: { id: 1, code: 'active', name: '有庫存' }, opening: 5, received: 2, onHand: 3, distributed: 4 },
