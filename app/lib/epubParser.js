@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { resolveSequenceYears, toIsoDate } from './cnDate.mjs';
+import { parseIsoDate, resolveSequenceYears, toCnLabel, toIsoDate } from './cnDate.mjs';
 
 // ── Shared line patterns ─────────────────────────────────────────────────────
 
@@ -295,6 +295,84 @@ function assignTimes(parsed) {
   return { ...parsed, treasures, ministry, midSongTime, living, closingTime, closeSongTime };
 }
 
+// ── Memorial-week placeholder ────────────────────────────────────────────────
+//
+// The memorial issue has NO page for the week of the Memorial: that week page is
+// simply absent, and a non-week page (「2027紀念聚會讀經進度表」) takes its place.
+// Importing the issue as-is leaves a 14-day hole in the schedule, so that week
+// cannot be labelled or suspended — and it IS a week in which the midweek is
+// cancelled. When the issue mentions the Memorial AND two consecutive weeks are
+// exactly 14 days apart, ONE placeholder week is inserted in the hole.
+//
+// Deliberately narrow: only for the Memorial, only for a 14-day gap, only one.
+const MEMORIAL_RE = /紀念聚會/;
+const WEEK_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Day number of an ISO date, computed in UTC so the subtraction is unaffected by
+// any local DST rule (parseIsoDate is local-midnight, and a DST zone could shave
+// an hour off a raw Date subtraction).
+function isoDayNumber(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso ?? '').trim());
+  return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY_MS) : null;
+}
+
+// Same shapes the workbooks use: "3月15-21日" within a month, "3月29日～4月4日"
+// across one.
+function weekLabelFromMonday(monday) {
+  const end = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  const m1 = monday.getMonth() + 1, d1 = monday.getDate();
+  const m2 = end.getMonth() + 1, d2 = end.getDate();
+  return m1 === m2 ? `${m1}月${d1}-${d2}日` : `${m1}月${d1}日～${m2}月${d2}日`;
+}
+
+// A week with no programme at all — the card, the Excel export and the PDF export
+// all render it as the one-line 「本週聚會暫停 — 紀念聚會」 notice.
+function memorialWeek(monday) {
+  return {
+    id: 0, // renumbered with the rest of the issue
+    date: toCnLabel(monday), // the Monday, exactly like every parsed week
+    dateLabel: weekLabelFromMonday(monday),
+    weekdayPill: '星期三 · 19:30',
+    reading: '',
+    chairman: '',
+    openPrayer: '',
+    openSong: '',
+    openIntroTime: '7:36',
+    treasures: [],
+    ministry: [],
+    midSong: '',
+    midSongTime: '',
+    living: [],
+    closingTime: '',
+    closingDur: '不超過 3 分鐘',
+    closeSongTime: '',
+    closeSong: '',
+    closePrayer: '',
+    type: 'suspended',
+    label: '紀念聚會',
+    weekStartIso: toIsoDate(monday),
+    _source: 'epub',
+  };
+}
+
+// Insert the placeholder into the first 14-day gap, then renumber ids so they
+// stay sequential (week ids are slot-id prefixes: mw{id}_…).
+function insertMemorialWeek(weeks) {
+  for (let i = 1; i < weeks.length; i++) {
+    const prev = isoDayNumber(weeks[i - 1].weekStartIso);
+    const next = isoDayNumber(weeks[i].weekStartIso);
+    if (prev === null || next === null || next - prev !== 2 * WEEK_DAYS) continue;
+    const monday = parseIsoDate(weeks[i - 1].weekStartIso);
+    if (!monday) continue;
+    monday.setDate(monday.getDate() + WEEK_DAYS);
+    weeks.splice(i, 0, memorialWeek(monday));
+    weeks.forEach((w, idx) => { w.id = idx; });
+    return true;
+  }
+  return false;
+}
+
 // ── EPUB entry point ─────────────────────────────────────────────────────────
 
 // The issue's real year. The EPUB text only ever gives month/day, so without
@@ -339,10 +417,19 @@ export async function parseEpub(file) {
 
   const domParser = new DOMParser();
   const weeks = [];
+  // A spine page that does not become a week still says something: the memorial
+  // issue replaces one week page with 「…紀念聚會讀經進度表」.
+  let memorialPageSeen = false;
+  const noteNonWeekPage = (xml) => {
+    if (!memorialPageSeen && xml && MEMORIAL_RE.test(xml)) memorialPageSeen = true;
+  };
 
   for (const href of spineFiles) {
     // Skip extracted scripture files and cover/nav pages
-    if (href.includes('-extracted') || href.includes('toc') || href.includes('cover') || href.includes('pagenav')) continue;
+    if (href.includes('-extracted') || href.includes('toc') || href.includes('cover') || href.includes('pagenav')) {
+      noteNonWeekPage(await zip.file(opfDir + href)?.async('string'));
+      continue;
+    }
 
     const xml = await zip.file(opfDir + href)?.async('string');
     if (!xml) continue;
@@ -350,7 +437,7 @@ export async function parseEpub(file) {
     const doc = domParser.parseFromString(xml, 'application/xhtml+xml');
     const items = extractItems(doc);
     const parsed = buildWeekFromItems(items);
-    if (!parsed) continue;
+    if (!parsed) { noteNonWeekPage(xml); continue; }
 
     const withTimes = assignTimes(parsed);
     weeks.push({
@@ -392,6 +479,9 @@ export async function parseEpub(file) {
     });
     weeks.forEach((w, i) => { w.weekStartIso = toIsoDate(dates[i]); });
   }
+
+  // Only after the real Mondays are known: the gap is measured on weekStartIso.
+  if (anchor && memorialPageSeen) insertMemorialWeek(weeks);
 
   return weeks;
 }

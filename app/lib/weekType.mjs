@@ -21,8 +21,10 @@ export const MIDWEEK_TYPE_LABELS = {
 
 // Labels that mean "no midweek meeting this week". Editable in one place —
 // 總部代表 is here because this congregation cancels the midweek for it; move it
-// to SPECIAL_KEYWORDS if that ever changes.
-export const SUSPEND_KEYWORDS = ['國際大會', '區域大會', '分區大會', '大會', '總部代表'];
+// to SPECIAL_KEYWORDS if that ever changes. 紀念聚會 is here because the Memorial
+// replaces that week's midweek entirely (the memorial issue has no page for it —
+// see the placeholder week in epubParser.js).
+export const SUSPEND_KEYWORDS = ['國際大會', '區域大會', '分區大會', '大會', '總部代表', '紀念聚會'];
 
 // Labels that mean "the meeting happens, but the programme differs".
 export const SPECIAL_KEYWORDS = ['分區監督', '探訪', '特別演講', '特別聚會'];

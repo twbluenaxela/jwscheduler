@@ -46,6 +46,13 @@ test('label keywords suggest a type', () => {
   assert.equal(suggestTypeFromLabel('2026 區域大會「保持警醒！」'), 'suspended');
 });
 
+test('紀念聚會 suggests 暫停 — the Memorial replaces that midweek', () => {
+  // The memorial issue has no page for that week (epubParser inserts a placeholder
+  // with this label), so typing it must also collapse the week to a notice.
+  assert.equal(suggestTypeFromLabel('紀念聚會'), 'suspended');
+  assert.equal(suggestTypeFromLabel('慶祝受難紀念聚會'), 'suspended');
+});
+
 test('分區監督探訪 suggests 特別, not 暫停', () => {
   // It contains 分區 but not 分區大會; the meeting happens with a modified
   // programme, so it must not be collapsed to a notice.
@@ -57,7 +64,7 @@ test('no keyword, no suggestion', () => {
   assert.equal(suggestTypeFromLabel(''), null);
   assert.equal(suggestTypeFromLabel('   '), null);
   assert.equal(suggestTypeFromLabel(undefined), null);
-  assert.equal(suggestTypeFromLabel('慶祝受難紀念聚會'), null);
+  assert.equal(suggestTypeFromLabel('慶祝週年'), null);
 });
 
 test('suspendedNotice names the reason when there is one', () => {
