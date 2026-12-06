@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchPublications } from '../../lib/literature.mjs';
 import { localizedName } from '../../lib/publicForm.mjs';
 import { countSection, distributed, expected, groupCountLines, hubReportRows, s28Rows } from '../../lib/literatureInventory.mjs';
-import { fillS28Pdf, uncountedOnForm } from '../../lib/s28Pdf.mjs';
+import { fillS28Pdf } from '../../lib/s28Pdf.mjs';
 import s28Map from '../../lib/s28FormMap.json';
 import PubThumb, { Sheet } from './PubThumb';
 import { printNodes, triggerDownload } from '../../lib/printPdf';
@@ -219,11 +219,6 @@ export default function CountSheet({ id, items, request, onBack }) {
   async function downloadS28Form() {
     if (s28Busy) return;
     await flush();
-    const uncounted = uncountedOnForm({ lines, publications: items, map: s28Map });
-    if (uncounted.length) {
-      const names = uncounted.slice(0, 8).map((entry) => entry.name).join('、');
-      if (!window.confirm(`還有 ${uncounted.length} 項尚未清點（表格上會留白）：${names}${uncounted.length > 8 ? '…' : ''}\n\n仍要產生 S-28 表嗎？`)) return;
-    }
     setS28Busy(true);
     try {
       const [PDFLib, response] = await Promise.all([import('pdf-lib'), fetch('/forms/S-28_CH.pdf')]);
