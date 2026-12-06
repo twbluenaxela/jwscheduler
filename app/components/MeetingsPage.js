@@ -384,7 +384,7 @@ export function MidweekChrome({
               return { ...cur, label: v, ...(suggested ? { type: suggested } : {}) };
             });
             const placeholder = isMidweekSuspended(w)
-              ? '國際大會、區域大會、總部代表…'
+              ? '國際大會、區域大會、總部代表、紀念聚會…'
               : '分區監督探訪、特別演講…';
             return (
               <div className="mw-type-bar">

@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { verifyIdToken } from '../../../lib/firebase-admin';
 import db from '../../../lib/db';
 import { canEdit } from '../../../lib/roles.mjs';
+import { MIDWEEK_TYPES } from '../../../lib/weekType.mjs';
 import { applyImport } from '../../../lib/midweekImport.mjs';
 
 const MAX_WEEKS = 40;
@@ -63,6 +64,12 @@ function cleanWeek(week) {
       openIntroTime: week.openIntroTime ? cleanText(week.openIntroTime, 40) : null,
       closingTime: week.closingTime ? cleanText(week.closingTime, 40) : null,
       closingDur: week.closingDur ? cleanText(week.closingDur, 80) : null,
+      // type/label are only sent when the caller means them (the Memorial
+      // placeholder sends suspended + 紀念聚會). A plain EPUB week omits them, so
+      // a 'replace' re-import keeps whatever the admin had set instead of
+      // resetting it to 一般.
+      ...(week.type !== undefined ? { type: MIDWEEK_TYPES.includes(week.type) ? week.type : 'normal' } : {}),
+      ...(week.label !== undefined ? { label: cleanText(week.label, 120) } : {}),
     },
     parts,
   };

@@ -198,6 +198,31 @@ test('applyImport creates new weeks in both modes', async () => {
   }
 });
 
+test('applyImport creates a zero-part suspended week (Memorial placeholder) with its type and label', async () => {
+  // The memorial issue has no page for the Memorial week, so the parser inserts a
+  // placeholder with no parts at all. Nothing in the import may reject that: the
+  // week must be created with zero parts and keep type/label, which is what makes
+  // the card and every exporter render 「本週聚會暫停 — 紀念聚會」.
+  const db = makeFakeDb({ congregations: [{ id: 1, name: '測試', code: 't' }], weeks: [], assignments: [] });
+  const cleaned = [{ week: {
+    date: '3月 22日', isoDate: '2027-03-24', weekStart: '3月 22日', weekStartIso: '2027-03-22',
+    dateLabel: '3月22-28日', weekdayPill: '星期三 · 19:30', reading: '', openSong: '', midSong: '', closeSong: '',
+    openSongTime: null, midSongTime: null, closeSongTime: null, openIntroTime: null,
+    closingTime: null, closingDur: null, type: 'suspended', label: '紀念聚會',
+  }, parts: [] }];
+
+  for (const mode of ['keep', 'replace']) {
+    const db2 = makeFakeDb({ congregations: [{ id: 1, name: '測試', code: 't' }], weeks: [], assignments: [] });
+    const r = await applyImport(db2, { congregationId: 1, actorName: '管理員', weeks: cleaned, mode });
+    assert.equal(r.results[0].action, 'created');
+    const saved = db2.__stores.weeks[0];
+    assert.equal(saved.type, 'suspended');
+    assert.equal(saved.label, '紀念聚會');
+    assert.equal(saved.isoDate, '2027-03-24');
+    assert.deepEqual(saved.parts ?? [], []);
+  }
+});
+
 test('applyImport defaults to keep when mode omitted', async () => {
   const week = existingWeek();
   const db = seedDb(week);
