@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeFakeDb } from './test-support/fake-db.mjs';
-import { reconcileImportedWeek, applyImport, orphanAssignments, isAddedPartKey } from './midweekImport.mjs';
+import { reconcileImportedWeek, applyImport, orphanAssignments, isAddedPartKey, summarizeImportResults } from './midweekImport.mjs';
 
 const X1 = 'x_0123456789abcdef0123456789abcdef';
 
@@ -326,7 +326,7 @@ test('applyImport replace mode still overwrites songs with the EPUB values', asy
   assert.equal(db.__stores.weeks[0].closeSong, '7');
 });
 
-test('applyImport defaults to keep when mode omitted', async () => {
+test('applyImport defaults to merge when mode omitted', async () => {
   const week = existingWeek();
   const db = seedDb(week);
   const inc = incoming([part(1, 't0', 1, 'treasures', '寶藏演講')]);
@@ -337,6 +337,184 @@ test('applyImport defaults to keep when mode omitted', async () => {
     closingTime: null, closingDur: null, dateLabel: null,
   }, parts: inc }];
   const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: cleaned });
-  assert.equal(r.results[0].action, 'kept');
+  assert.equal(r.results[0].action, 'merged');
   assert.ok(db.__stores.weeks[0].parts.some((p) => p.partKey === X1));
+});
+
+// ── merge: "upload it again and have the gaps filled" ────────────────────────
+
+test('merge fills blank week fields (songs, reading, times) and never overwrites', async () => {
+  const week = {
+    ...existingWeek(),
+    openSong: '', midSong: '128', closeSong: '', reading: '',
+    openSongTime: null, midSongTime: null, closeSongTime: null, openIntroTime: null,
+    closingTime: null, closingDur: null,
+    dateLabel: null, weekStartIso: '2026-12-07',
+    type: 'special', label: '分區監督探訪', weekdayPill: '星期四 · 19:00',
+  };
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week, {
+      openSong: '21', midSong: '99', closeSong: '143', reading: '以西結書11－12章',
+      openSongTime: '7:40', midSongTime: '8:55', closeSongTime: '9:20',
+      openIntroTime: '7:36', closingTime: '9:17', closingDur: '不超過 3 分鐘',
+      dateLabel: '12月7-13日',
+    }),
+    parts: [],
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item] });
+
+  assert.equal(r.results[0].action, 'merged');
+  assert.deepEqual(r.results[0].filled, [
+    'openSong', 'closeSong', 'reading',
+    'dateLabel',
+    'openSongTime', 'midSongTime', 'closeSongTime', 'openIntroTime', 'closingTime', 'closingDur',
+  ]);
+
+  const saved = db.__stores.weeks[0];
+  assert.equal(saved.openSong, '21');        // was blank
+  assert.equal(saved.midSong, '128');        // admin/earlier value kept
+  assert.equal(saved.closeSong, '143');      // was blank
+  assert.equal(saved.reading, '以西結書11－12章');
+  assert.equal(saved.openSongTime, '7:40');
+  assert.equal(saved.dateLabel, '12月7-13日');
+  // Decisions are never touched.
+  assert.equal(saved.type, 'special');
+  assert.equal(saved.label, '分區監督探訪');
+  assert.equal(saved.isoDate, '2026-12-10');
+  assert.equal(saved.date, '12月 10日');
+  assert.equal(saved.weekstart ?? saved.weekStart, '12月 7日');
+  assert.equal(saved.weekdayPill, '星期四 · 19:00');
+});
+
+test('merge creates a part the week is missing and keeps the user-added x_ part', async () => {
+  // The DB week predates the 會眾研經班 part (or it was never imported), and has
+  // an admin-added x_ part that merge must not touch.
+  const week = existingWeek();
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week),
+    parts: incoming([
+      part(1, 't0', 1, 'treasures', '寶藏演講'),
+      part(5, 'cbs', 5, 'living', '會眾研經班', { cat: 'cbs', roleLabel: '主持/朗讀', cbsRef: '利未記 第1-7章' }),
+      part(6, 'l9', 9, 'living', '本地需要'),
+      part(7, 'gems', 2, 'treasures', '經文寶石'),
+    ]),
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item] });
+
+  // cbs already exists → not created; l9 and gems are missing → created.
+  assert.deepEqual(r.results[0].addedParts, ['l9', 'gems']);
+  const keys = db.__stores.weeks[0].parts.map((p) => p.partKey);
+  assert.equal(keys.filter((k) => k === 'cbs').length, 1);
+  assert.ok(keys.includes('l9'));
+  assert.ok(keys.includes('gems'));
+  // Nothing was deleted: the x_ part and its assignment survive.
+  assert.ok(keys.includes(X1));
+  assert.ok(db.__stores.assignments.some((a) => a.slotId === `mw7_${X1}_0`));
+  assert.equal(db.__stores.changeLogs.length, 0);
+});
+
+test('merge fills a blank part scenario/title/duration but never overwrites', async () => {
+  const week = existingWeek();
+  // A ministry part imported before descriptions were parsed: scenario blank,
+  // title blank-ish, duration kept.
+  week.parts[1] = { ...week.parts[1], title: '', scenario: '', dur: '5 分鐘', time: null, cbsRef: null };
+  const db = seedDb(week);
+  const item = {
+    week: cleanedWeek(week),
+    parts: incoming([
+      part(2, 'm0', 2, 'ministry', '初次交談', { scenario: '示範', dur: '6 分鐘', time: '8:10' }),
+    ]),
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item] });
+
+  assert.deepEqual(r.results[0].filledParts, ['m0']);
+  assert.deepEqual(r.results[0].addedParts, []);
+  const m0 = db.__stores.weeks[0].parts.find((p) => p.partKey === 'm0');
+  assert.equal(m0.title, '初次交談');   // was blank
+  assert.equal(m0.scenario, '示範');
+  assert.equal(m0.time, '8:10');
+  assert.equal(m0.dur, '5 分鐘');       // non-blank → kept
+  assert.equal(m0.roleLabel, '學生/助手'); // never touched by merge
+});
+
+test('merge writes nothing at all when the week is complete', async () => {
+  const week = {
+    ...existingWeek(),
+    openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章',
+    openSongTime: '7:40', midSongTime: '8:55', closeSongTime: '9:20',
+    openIntroTime: '7:36', closingTime: '9:17', closingDur: '不超過 3 分鐘',
+    dateLabel: '12月7-13日',
+  };
+  const db = seedDb(week);
+  let writes = 0;
+  const weekUpdate = db.midweekWeek.update;
+  db.midweekWeek.update = async (args) => { writes++; return weekUpdate(args); };
+  const partUpdate = db.part.update;
+  db.part.update = async (args) => { writes++; return partUpdate(args); };
+  const partUpsert = db.part.upsert;
+  db.part.upsert = async (args) => { writes++; return partUpsert(args); };
+
+  const item = {
+    week: cleanedWeek(week, {
+      openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章',
+      openSongTime: '7:40', midSongTime: '8:55', closeSongTime: '9:20',
+      openIntroTime: '7:36', closingTime: '9:17', closingDur: '不超過 3 分鐘',
+      dateLabel: '12月7-13日',
+    }),
+    parts: incoming(week.parts.map((p) => part(p.id, p.partKey, p.partNum, p.section, p.title, {
+      scenario: p.scenario, dur: p.dur, roleLabel: p.roleLabel, time: p.time,
+    }))),
+  };
+
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item] });
+
+  assert.equal(r.results[0].action, 'merged');
+  assert.deepEqual(r.results[0].filled, []);
+  assert.deepEqual(r.results[0].addedParts, []);
+  assert.deepEqual(r.results[0].filledParts, []);
+  assert.equal(writes, 0);
+});
+
+test('merge keeps the type/label of an existing Memorial placeholder', async () => {
+  const gong = {
+    id: 9, congregationId: 1, date: '3月 22日', isoDate: '2027-03-24',
+    weekStart: '3月 22日', weekStartIso: '2027-03-22', dateLabel: '3月22-28日',
+    weekdayPill: '星期三 · 19:30', reading: '', openSong: '', midSong: '', closeSong: '',
+    type: 'suspended', label: '紀念聚會', parts: [], assignments: [],
+  };
+  const db = makeFakeDb({ congregations: [{ id: 1, name: '測試', code: 't' }], weeks: [gong], assignments: [] });
+  const item = {
+    week: { ...cleanedWeek(gong), isoDate: '2027-03-24', weekStartIso: '2027-03-22' },
+    parts: [],
+  };
+  const r = await applyImport(db, { congregationId: 1, actorName: '管理員', weeks: [item] });
+  assert.equal(r.results[0].action, 'merged');
+  const saved = db.__stores.weeks[0];
+  assert.equal(saved.type, 'suspended');
+  assert.equal(saved.label, '紀念聚會');
+  assert.deepEqual(saved.parts, []);
+});
+
+test('summarizeImportResults describes what was added, in plain Chinese', () => {
+  assert.equal(
+    summarizeImportResults([
+      { action: 'created' },
+      { action: 'created' },
+      { action: 'merged', filled: ['openSong'], addedParts: [], filledParts: [] },
+      { action: 'merged', filled: [], addedParts: ['cbs'], filledParts: [] },
+      { action: 'merged', filled: [], addedParts: [], filledParts: [] },
+      { action: 'kept', filled: [], clearedSlotIds: [] },
+    ]),
+    '已匯入：新增 2 週、補上 2 週的空白資料（詩歌/經文/節目）、其餘 2 週維持不變。',
+  );
+  assert.equal(summarizeImportResults([]), '已匯入，沒有新的資料。');
+  assert.equal(
+    summarizeImportResults([{ action: 'merged', filled: [], addedParts: [], filledParts: [] }]),
+    '已匯入：其餘 1 週維持不變。',
+  );
 });

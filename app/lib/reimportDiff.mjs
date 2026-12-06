@@ -1,7 +1,8 @@
 // Pure diff between an existing DB week and an incoming EPUB week.
 //
-// Used by the import review screen to tell the admin what changed before they
-// choose 保留 vs 捨棄. No DB, no React — fully unit-testable.
+// Used for the one-line summary of what a re-import will ADD (the app always
+// merges: existing values win, only gaps are filled). No DB, no React — fully
+// unit-testable.
 //
 // Shapes:
 //   existing  — a mapped week from the app: { date, openSong, midSong, closeSong,
@@ -13,14 +14,17 @@
 //
 // `diffWeek(existing, incoming)` returns:
 //   { added: Part[], deleted: Part[], retitled: string[], durChanged: string[],
-//     helperChanged: string[], filled: string[], clearedAssignments: number,
-//     hasChanges: boolean }
-// `filled` lists the blank song/reading fields a 'keep' re-import would fill in
-// (the same rule the importer applies — see FILLABLE_WEEK_FIELDS).
+//     helperChanged: string[], filled: string[], missingParts: Part[],
+//     clearedAssignments: number, hasChanges: boolean }
+// `filled` lists the blank WEEK fields the merge would fill (same rule as the
+// importer: blankFieldsToFill / FILLABLE_WEEK_FIELDS), `missingParts` the EPUB
+// parts the week does not have at all (merge creates them). `hasChanges` means
+// "this week would actually gain something" — a title the admin edited is NOT a
+// change, because merge never overwrites one.
 // `formatDiffLine(date, diff)` returns the Traditional Chinese one-liner, e.g.
-//   "12/3：新增 1 個節目、刪除「會眾研經班」、改了 2 個標題"
-//   "1/7：補上詩歌"
+//   "1/7：補上詩歌、補上 1 個節目"
 //   "12/10：沒有修改"
+// With { mode: 'replace' } it keeps the old 捨棄 wording (新增/刪除/改了…).
 // `diffImport(existingWeeks, incomingWeeks)` pairs them up and returns
 //   [{ incoming, existing, isNew, diff, line }].
 
@@ -97,44 +101,67 @@ export function diffWeek(existing, incoming) {
     }
   }
 
-  // Blank song/reading fields the EPUB can fill in. 'keep' does not overwrite
-  // anything, so this is the one change a 保留 re-import makes to an existing week.
+  // Blank week fields the EPUB can fill in, and parts the week does not have at
+  // all. These two are the whole of what a re-import adds; everything else the
+  // merge leaves alone.
   const { filled } = blankFieldsToFill(existing, incoming);
+  const missingParts = deleted; // EPUB parts absent from the DB week → merged in
 
-  const hasChanges =
-    added.length > 0 ||
-    deleted.length > 0 ||
-    retitled.length > 0 ||
-    durChanged.length > 0 ||
-    helperChanged.length > 0 ||
-    filled.length > 0;
+  const hasChanges = filled.length > 0 || missingParts.length > 0;
 
-  return { added, deleted, retitled, durChanged, helperChanged, filled, clearedAssignments, hasChanges };
+  return {
+    added, deleted, retitled, durChanged, helperChanged,
+    filled, missingParts, clearedAssignments, hasChanges,
+  };
 }
 
+// What this re-import would actually add to the week. Anything else (a title the
+// admin edited, a duration the EPUB changed) is preserved, so it is NOT a change.
 export function formatDiffLine(date, diff, options = {}) {
   const d = diff ?? {};
-  const mode = options.mode ?? 'keep';
-  if (!d.hasChanges) {
-    return `${shortDate(date)}：沒有修改`;
+  const mode = options.mode ?? 'merge';
+  const filled = d.filled ?? [];
+  const missing = d.missingParts ?? d.deleted ?? [];
+
+  if (mode === 'replace' || mode === 'keep') {
+    // Legacy 捨棄/保留 wording, kept for the dev fixture and old callers.
+    const legacyChanges =
+      (d.added?.length ?? 0) > 0 || (d.deleted?.length ?? 0) > 0 ||
+      (d.retitled?.length ?? 0) > 0 || (d.durChanged?.length ?? 0) > 0 ||
+      (d.helperChanged?.length ?? 0) > 0 || filled.length > 0;
+    if (!legacyChanges) return `${shortDate(date)}：沒有修改`;
+    const parts = [];
+    if ((d.added?.length ?? 0) > 0) parts.push(`新增 ${d.added.length} 個節目`);
+    if ((d.deleted?.length ?? 0) > 0) {
+      const titles = d.deleted.map((p) => `「${p.title}」`).join('');
+      parts.push(`刪除${titles}`);
+    }
+    if ((d.retitled?.length ?? 0) > 0) parts.push(`改了 ${d.retitled.length} 個標題`);
+    if ((d.durChanged?.length ?? 0) > 0) parts.push(`改了 ${d.durChanged.length} 個時長`);
+    if ((d.helperChanged?.length ?? 0) > 0) parts.push(`改了 ${d.helperChanged.length} 個助手設定`);
+    parts.push(...fillPhrases(filled));
+    let line = `${shortDate(date)}：${parts.join('、')}`;
+    if (mode === 'replace' && (d.clearedAssignments ?? 0) > 0) {
+      line += `（會清除 ${d.clearedAssignments} 個指派）`;
+    }
+    return line;
   }
+
+  // Merge (the app's behaviour): say only what will be ADDED.
+  const parts = [...fillPhrases(filled)];
+  if (missing.length > 0) parts.push(`補上 ${missing.length} 個節目`);
+  if (!parts.length) return `${shortDate(date)}：沒有修改`;
+  return `${shortDate(date)}：${parts.join('、')}`;
+}
+
+// Song/reading/time fills → the phrases the summary uses.
+function fillPhrases(filled) {
   const parts = [];
-  if ((d.added?.length ?? 0) > 0) parts.push(`新增 ${d.added.length} 個節目`);
-  if ((d.deleted?.length ?? 0) > 0) {
-    const titles = d.deleted.map((p) => `「${p.title}」`).join('');
-    parts.push(`刪除${titles}`);
-  }
-  if ((d.retitled?.length ?? 0) > 0) parts.push(`改了 ${d.retitled.length} 個標題`);
-  if ((d.durChanged?.length ?? 0) > 0) parts.push(`改了 ${d.durChanged.length} 個時長`);
-  if ((d.helperChanged?.length ?? 0) > 0) parts.push(`改了 ${d.helperChanged.length} 個助手設定`);
-  const filledSongs = (d.filled ?? []).filter((f) => SONG_FIELDS.includes(f));
-  if (filledSongs.length > 0) parts.push('補上詩歌');
-  if ((d.filled ?? []).includes('reading')) parts.push('補上閱讀經文');
-  let line = `${shortDate(date)}：${parts.join('、')}`;
-  if (mode === 'replace' && (d.clearedAssignments ?? 0) > 0) {
-    line += `（會清除 ${d.clearedAssignments} 個指派）`;
-  }
-  return line;
+  const isSong = (f) => SONG_FIELDS.includes(f);
+  if (filled.some(isSong)) parts.push('補上詩歌');
+  if (filled.includes('reading')) parts.push('補上閱讀經文');
+  if (filled.some((f) => !isSong(f) && f !== 'reading')) parts.push('補上時段資料');
+  return parts;
 }
 
 export function diffImport(existingWeeks, incomingWeeks) {

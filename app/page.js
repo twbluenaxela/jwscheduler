@@ -21,6 +21,7 @@ import { parseIsoDate, toIsoDate, resolveRowDate } from './lib/cnDate.mjs';
 import { buildPairIndex, collectMidweekPairs, counterpartName, findRepeatPairs, findMixedGenderPairs } from './lib/pairHistory.mjs';
 import { syncWeeksToDrive } from './lib/driveSync';
 import { isMidweekSuspended } from './lib/weekType.mjs';
+import { summarizeImportResults } from './lib/midweekImport.mjs';
 
 const DAY_NAMES = ['星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
 
@@ -610,7 +611,7 @@ export default function App({ initialPage = 'meetings' }) {
     }
   }, [canEdit]);
 
-  const saveImportedWeeks = useCallback(async (weeks, mode = 'keep') => {
+  const saveImportedWeeks = useCallback(async (weeks, mode = 'merge') => {
     const token = await getToken();
     const res = await fetchRetry('/api/midweek-weeks/import', {
       method: 'POST',
@@ -948,7 +949,7 @@ export default function App({ initialPage = 'meetings' }) {
                   };
                 }));
               }}
-              onImportWeeks={async (weeks, mode = 'keep') => {
+              onImportWeeks={async (weeks, mode = 'merge') => {
                 const adjusted = weeks.map(w => {
                   const weekStart = w.date; // EPUB date is always the Monday
                   const { dayOffset, time } = getEffectiveSchedule(weekStart, congSettings);
@@ -964,6 +965,10 @@ export default function App({ initialPage = 'meetings' }) {
                 });
                 const savedResult = await saveImportedWeeks(adjusted, mode);
                 const savedWeeks = savedResult.weeks;
+                // Plain-Chinese outcome built from the server's own result rows.
+                // Returned to the 匯入 screen AND toasted here, because this
+                // handler sends the user to 聚會 where the done screen never shows.
+                const summary = summarizeImportResults(savedResult.results);
                 // Drop assignments that the server cleared (removed parts).
                 if (Array.isArray(savedResult.results)) {
                   setAssignments((prev) => {
@@ -992,7 +997,9 @@ export default function App({ initialPage = 'meetings' }) {
                 });
                 setMidweekWeeks(merged);
                 setWeek(findCurrentWeekIndex(merged));
+                if (summary) setToast({ msg: summary });
                 setPage('meetings');
+                return summary;
               }}
               onResetWeeks={() => {
                 setMidweekWeeks(seedWeeks);
