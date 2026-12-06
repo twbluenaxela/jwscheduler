@@ -151,7 +151,9 @@ export async function POST(request) {
     if (!weeksInput.length) return NextResponse.json({ error: '沒有可匯入的週次' }, { status: 400 });
     if (weeksInput.length > MAX_WEEKS) return NextResponse.json({ error: '一次匯入的週次過多' }, { status: 400 });
 
-    const mode = body.mode === 'replace' ? 'replace' : 'keep';
+    // 'merge' is the app's only behaviour (upload again → gaps filled). 'keep'
+    // and 'replace' stay accepted for API compatibility, but nothing sends them.
+    const mode = body.mode === 'replace' ? 'replace' : body.mode === 'keep' ? 'keep' : 'merge';
 
     const cleaned = weeksInput.map(cleanWeek);
     const txResult = await db.$transaction(async (tx) => {

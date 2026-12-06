@@ -2,13 +2,11 @@
 
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import { parseEpub } from '../lib/epubParser';
-import { diffImport } from '../lib/reimportDiff.mjs';
 import MidweekWeek from './MidweekWeek';
 import { exportNodesJpeg, exportWeeksXlsx, getMultiWeekExportFilename } from '../lib/midweekExport';
 import { exportCapturesPdf, printCaptures } from '../lib/printPdf';
 import { isMidweekSuspended } from '../lib/weekType.mjs';
 import PdfLayoutSheet from './PdfLayoutSheet';
-import ReimportDialog from './ReimportDialog';
 import PrintStage from './PrintStage';
 import { DEFAULT_LAYOUT, normalizeLayout } from '../lib/pdfLayout.mjs';
 
@@ -108,12 +106,9 @@ export default function ImportPage({ onImportWeeks, onResetWeeks, onReapplySched
   const [stage, setStage] = useState('upload'); // upload | parsing | review | done
   const [parsedWeeks, setParsedWeeks] = useState([]);
   const [error, setError] = useState(null);
-  const [showReimportDialog, setShowReimportDialog] = useState(false);
-  const [reimportMode, setReimportMode] = useState('keep'); // 'keep' | 'replace'
+  const [importSummary, setImportSummary] = useState('');
   const [dragging, setDragging] = useState(false);
 
-  const reimportDiffs = useMemo(() => diffImport(existingWeeks, parsedWeeks), [existingWeeks, parsedWeeks]);
-  const overlappingCount = reimportDiffs.filter((d) => !d.isNew).length;
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -300,15 +295,13 @@ export default function ImportPage({ onImportWeeks, onResetWeeks, onReapplySched
   };
 
   const handleConfirm = async () => {
-    if (overlappingCount > 0 && !showReimportDialog) {
-      setShowReimportDialog(true);
-      return;
-    }
     setSaving(true);
     setError(null);
     try {
-      await onImportWeeks?.(parsedWeeks, reimportMode);
-      setShowReimportDialog(false);
+      // No keep/replace choice: the server always merges (fills gaps, adds missing
+      // parts, never overwrites). It returns a one-line summary of what it did.
+      const result = await onImportWeeks?.(parsedWeeks);
+      setImportSummary(typeof result === 'string' ? result : (result?.summary ?? ''));
       setStage('done');
     } catch (err) {
       setError(err.message ?? '匯入失敗');
@@ -317,14 +310,11 @@ export default function ImportPage({ onImportWeeks, onResetWeeks, onReapplySched
     }
   };
 
-  const handleCancelReimport = () => {
-    setShowReimportDialog(false);
-  };
-
   const handleReset = () => {
     setStage('upload');
     setParsedWeeks([]);
     setError(null);
+    setImportSummary('');
   };
 
   return (
@@ -544,25 +534,15 @@ export default function ImportPage({ onImportWeeks, onResetWeeks, onReapplySched
         </div>
       )}
 
-      {/* ── RE-IMPORT CONFIRM DIALOG ── */}
-      <ReimportDialog
-        open={showReimportDialog}
-        diffs={reimportDiffs}
-        mode={reimportMode}
-        onModeChange={setReimportMode}
-        onCancel={handleCancelReimport}
-        onConfirm={handleConfirm}
-        saving={saving}
-      />
-
       {/* ── DONE ── */}
       {stage === 'done' && (
         <div className="imp-done">
           <div className="imp-done__ic">✓</div>
           <div className="imp-done__title">匯入成功！</div>
           <div className="imp-done__sub">
-            {mergeStats.update > 0 && `更新 ${mergeStats.update} 週、`}
-            {`新增 ${mergeStats.add} 週節目。可繼續上傳其他期手冊，資料會自動合併。`}
+            {importSummary
+              ? `${importSummary}可繼續上傳其他期手冊，資料會自動合併。`
+              : `新增 ${mergeStats.add} 週節目、${mergeStats.update} 週已存在。可繼續上傳其他期手冊，資料會自動合併。`}
           </div>
           <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button className="btn btn--primary" onClick={handleReset}>再次匯入</button>

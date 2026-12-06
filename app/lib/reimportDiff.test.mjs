@@ -71,10 +71,10 @@ test('formatDiffLine no changes', () => {
 
 test('formatDiffLine lists changes', () => {
   const d = diffWeek(existingWeek, incomingWeek);
-  const line = formatDiffLine('12月 3日', d);
+  // Legacy wording (only reachable by asking for a non-merge mode).
+  const line = formatDiffLine('12月 3日', d, { mode: 'keep' });
   assert.ok(line.startsWith('12/3：'));
   assert.ok(line.includes('新增 1 個節目'));
-  // cleared clause hidden by default (keep mode)
   assert.ok(!line.includes('會清除'));
 });
 
@@ -133,4 +133,53 @@ test('an unchanged week still says 沒有修改 when nothing is blank', () => {
   const a = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章', treasures: [mkPart('t0', 'A', '10 分鐘')], ministry: [], living: [] };
   const b = { date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '以西結書11－12章', treasures: [mkPart('t0', 'A', '10 分鐘')], ministry: [], living: [] };
   assert.equal(formatDiffLine('1月 7日', diffWeek(a, b)), '1/7：沒有修改');
+});
+
+// ── merge summary: what a re-upload will actually ADD ────────────────────────
+
+test('a missing part is summarised as 補上 N 個節目, not as a deletion', () => {
+  const existing = { date: '1/7', openSong: '21', reading: 'x', treasures: [], ministry: [], living: [] };
+  const incoming = {
+    date: '1/7', openSong: '21', reading: 'x',
+    treasures: [mkPart('t0', '寶藏演講', '10 分鐘')],
+    ministry: [mkPart('m0', '初次交談', '5 分鐘')],
+    living: [],
+  };
+  const d = diffWeek(existing, incoming);
+  assert.deepEqual(d.missingParts.map((p) => p.id), ['t0', 'm0']);
+  assert.equal(d.hasChanges, true);
+  assert.equal(formatDiffLine('1月 7日', d), '1/7：補上 2 個節目');
+});
+
+test('songs and a missing part are both listed', () => {
+  const existing = { date: '1/7', openSong: '', midSong: '', closeSong: '', reading: '', treasures: [], ministry: [], living: [] };
+  const incoming = {
+    date: '1/7', openSong: '21', midSong: '128', closeSong: '143', reading: '',
+    treasures: [mkPart('t0', '寶藏演講', '10 分鐘')],
+    ministry: [], living: [],
+  };
+  assert.equal(formatDiffLine('1月 7日', diffWeek(existing, incoming)), '1/7：補上詩歌、補上 1 個節目');
+});
+
+test('a week the admin edited is 沒有修改 — merge never overwrites a title', () => {
+  const existing = {
+    date: '1/7', openSong: '21', reading: 'x',
+    treasures: [mkPart('t0', '我自己改的標題', '12 分鐘')],
+    ministry: [], living: [],
+  };
+  const incoming = {
+    date: '1/7', openSong: '21', reading: 'x',
+    treasures: [mkPart('t0', 'EPUB 標題', '10 分鐘')],
+    ministry: [], living: [],
+  };
+  const d = diffWeek(existing, incoming);
+  assert.equal(d.retitled.length, 1);   // the difference is still reported…
+  assert.equal(d.hasChanges, false);    // …but it is not a change merge will make
+  assert.equal(formatDiffLine('1月 7日', d), '1/7：沒有修改');
+});
+
+test('a time gap is summarised as 補上時段資料', () => {
+  const existing = { date: '1/7', openSong: '21', reading: 'x', openSongTime: '', treasures: [], ministry: [], living: [] };
+  const incoming = { date: '1/7', openSong: '21', reading: 'x', openSongTime: '7:36', treasures: [], ministry: [], living: [] };
+  assert.equal(formatDiffLine('1月 7日', diffWeek(existing, incoming)), '1/7：補上時段資料');
 });
