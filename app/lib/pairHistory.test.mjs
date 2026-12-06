@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pairKey, buildPairIndex, recentPairing, pairingSummary, partnerPairCounts, partnersWithin,
-  collectMidweekPairs, counterpartName, findRepeatPairs, PAIR_REPEAT_WINDOW_DAYS,
+  collectMidweekPairs, counterpartName, findRepeatPairs, findMixedGenderPairs, PAIR_REPEAT_WINDOW_DAYS,
 } from './pairHistory.mjs';
 
 const d = (y, m, day) => new Date(y, m - 1, day);
@@ -196,4 +196,59 @@ test('findRepeatPairs ignores single-slot ministry parts', () => {
   const weeks = [weekOf(1, '2026-07-01', talk), weekOf(2, '2026-07-08', talk)];
   const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
   assert.deepEqual(findRepeatPairs(weeks, assignments), []);
+});
+
+// ── mixed-gender pairs (S-38: the 助手 should be the 學生's gender) ───────────
+const genderOf = {
+  甲: 'F', 乙: 'F', 丙: 'M',
+  丁: 'F', // a sister paired with a brother
+};
+
+test('findMixedGenderPairs flags a pair whose genders differ', () => {
+  const weeks = [weekOf(1, '2026-07-01')];
+  const assignments = { mw1_m0_0: '丙', mw1_m0_1: '丁' };
+  const mixed = findMixedGenderPairs(weeks, assignments, genderOf);
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].slotId0, 'mw1_m0_0');
+  assert.equal(mixed[0].slotId1, 'mw1_m0_1');
+  assert.equal(mixed[0].weekId, 1);
+  assert.equal(mixed[0].partKey, 'm0');
+  assert.equal(mixed[0].a, '丙');
+  assert.equal(mixed[0].b, '丁');
+});
+
+test('findMixedGenderPairs ignores a same-gender pair', () => {
+  const weeks = [weekOf(1, '2026-07-01')];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙' };
+  assert.deepEqual(findMixedGenderPairs(weeks, assignments, genderOf), []);
+});
+
+test('findMixedGenderPairs does not flag a pair with an unknown gender', () => {
+  const weeks = [weekOf(1, '2026-07-01')];
+  // 戊 is not in the roster (the engine may fall back to anyone rather than
+  // leave a slot blank) — an unknown gender is not evidence of a mixed pair.
+  const assignments = { mw1_m0_0: '丙', mw1_m0_1: '戊' };
+  assert.deepEqual(findMixedGenderPairs(weeks, assignments, genderOf), []);
+});
+
+test('findMixedGenderPairs ignores a hidden helper and non-ministry parts', () => {
+  const hidden = { ...demo('m0'), hideHelper: true };
+  const hiddenWeeks = [weekOf(1, '2026-07-01', hidden)];
+  assert.deepEqual(
+    findMixedGenderPairs(hiddenWeeks, { mw1_m0_0: '丙', mw1_m0_1: '丁' }, genderOf),
+    [],
+  );
+  const cbs = { id: 'cbs', cat: 'cbs', roleLabel: '主持/朗讀', title: '研經班' };
+  const cbsWeeks = [weekOf(1, '2026-07-01', cbs)];
+  assert.deepEqual(
+    findMixedGenderPairs(cbsWeeks, { mw1_cbs_0: '丙', mw1_cbs_1: '丁' }, genderOf),
+    [],
+  );
+});
+
+test('findMixedGenderPairs accepts a function lookup and a Map', () => {
+  const weeks = [weekOf(1, '2026-07-01')];
+  const assignments = { mw1_m0_0: '丙', mw1_m0_1: '丁' };
+  assert.equal(findMixedGenderPairs(weeks, assignments, (name) => genderOf[name]).length, 1);
+  assert.equal(findMixedGenderPairs(weeks, assignments, new Map(Object.entries(genderOf))).length, 1);
 });

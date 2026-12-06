@@ -144,6 +144,28 @@ export function collectMidweekPairs(midweekWeeks, assignments, cats = ['ministry
   return pairEntries(midweekWeeks, assignments, cats).map(({ a, b, date }) => ({ a, b, date }));
 }
 
+// S-38 asks for the 助手 to be the same sex as the 學生 (family members are the
+// documented exception, and we hold no family data), so a mixed-gender pair is
+// surfaced for the admin to confirm rather than silently accepted or blocked.
+// `genderOf` is a lookup (function, Map, or plain object) returning 'M' / 'F'.
+// Both genders must be KNOWN: a name that is not in the roster is not flagged.
+// Returns the same entries pairEntries produces, sorted by date ascending.
+export function findMixedGenderPairs(midweekWeeks, assignments, genderOf, cats = ['ministry']) {
+  const gender = typeof genderOf === 'function'
+    ? genderOf
+    : (name) => (genderOf instanceof Map ? genderOf.get(name) : genderOf?.[name]);
+  const out = [];
+  for (const entry of pairEntries(midweekWeeks, assignments, cats)) {
+    if (entry.a === entry.b) continue;
+    const ga = gender(entry.a);
+    const gb = gender(entry.b);
+    if (!ga || !gb || ga === gb) continue;
+    out.push(entry);
+  }
+  out.sort((x, y) => +x.date - +y.date);
+  return out;
+}
+
 // Every filled pairing whose same two people have ALSO been paired on another
 // day inside the window - the persistent ⚠ the card shows once both halves are
 // filled (the candidate sheet only warns while a slot is being picked, so

@@ -18,7 +18,7 @@ import Toast from './components/Toast';
 import { midweekWeeks as seedWeeks, weekendData as seedWeekendData } from './data/index';
 import { buildPastHistory, slotRefDate } from './lib/pastHistory.mjs';
 import { parseIsoDate, toIsoDate, resolveRowDate } from './lib/cnDate.mjs';
-import { buildPairIndex, collectMidweekPairs, counterpartName, findRepeatPairs } from './lib/pairHistory.mjs';
+import { buildPairIndex, collectMidweekPairs, counterpartName, findRepeatPairs, findMixedGenderPairs } from './lib/pairHistory.mjs';
 import { syncWeeksToDrive } from './lib/driveSync';
 import { isMidweekSuspended } from './lib/weekType.mjs';
 
@@ -783,7 +783,21 @@ export default function App({ initialPage = 'meetings' }) {
     return map;
   }, [midweekWeeks, assignments]);
 
-  const sharedProps = { getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, pairRepeats, ...ghostProps };
+  // S-38: a 助手 should be the same sex as the 學生 (family members are the
+  // documented exception, and we hold no family data), so a mixed pair is
+  // flagged on the card for the admin to confirm. Keyed by both halves like
+  // pairRepeats. `people` rows carry the gender as `g` (M/F).
+  const pairMixed = useMemo(() => {
+    const genderOf = new Map(people.map(p => [p.name, p.g]));
+    const map = new Map();
+    for (const entry of findMixedGenderPairs(midweekWeeks, assignments, genderOf)) {
+      map.set(entry.slotId0, entry);
+      map.set(entry.slotId1, entry);
+    }
+    return map;
+  }, [midweekWeeks, assignments, people]);
+
+  const sharedProps = { getAssign, openSheet, updateMidweekWeek, saveMidweekWeek, addMidweekPart, deleteMidweekPart, deleteMidweekWeek, clearSlot, pairRepeats, pairMixed, ...ghostProps };
   const weekendProps = { weekendRows, weekendEditMode, setWeekendEditMode, weekendExportOpen, setWeekendExportOpen, addWeekendRow, deleteWeekendRow, updateWeekendRow, persistWeekendField, fetchWeekendSuggestions };
 
   const scheduleStats = (() => {

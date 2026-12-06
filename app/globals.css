@@ -380,6 +380,8 @@ html, body {
 /* ⚠ a 學生/助手 pair that has served together inside the repeat window. A hint,
    not a control: small, amber, and never allowed to wrap the row. */
 .pair-repeat-flag { margin-left: 3px; font-size: 13px; line-height: 1; color: #b58a08; white-space: nowrap; cursor: help; }
+/* The mixed-gender pair flag (S-38) reuses the same ⚠ but in the warning red. */
+.pair-mixed-flag { color: var(--special); }
 
 .band { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 8px 26px; color: #fff; }
 .band__title { font-size: 16px; font-weight: 800; letter-spacing: .03em; }

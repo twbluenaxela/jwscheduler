@@ -5,10 +5,12 @@
 // and this sheet. They MUST rank on the same notion of recency: a reviewer caught
 // them diverging after assignment families were introduced — the engine ranked
 // 經文朗讀 on the whole 朗讀 family while this picker still ranked per-cat and
-// offered a brother who read at 研經班 six weeks ago as 從未擔任此項.
+// offered a brother who read at 研經班 six weeks ago as 從未擔任此項. The demotion
+// windows (CROWD_WINDOW_DAYS / MONTHLY_REPEAT_WINDOW_DAYS) therefore live in
+// partTypes.mjs and are imported by both files rather than spelled out here.
 import { CATS } from '../data/index.js';
 import { pairingSummary } from './pairHistory.mjs';
-import { familyCats } from './partTypes.mjs';
+import { familyCats, CROWD_WINDOW_DAYS } from './partTypes.mjs';
 import { pioneerBonus } from './appointments.mjs';
 import { ASSIGNMENT_INTERVAL_WEIGHT, assignmentIntervalInfo } from './assignmentPreferences.mjs';
 
@@ -52,9 +54,12 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
       // to this decision keep ranking on one rule.
       const gap = Math.min(d ?? 9999, u ?? 9999, famGap ?? 9999) + pioneerBonus(p);
       let w = Math.pow(gap, spread);
-      const recent = d !== null && d < 14;
-      const soon = u !== null && u < 14;
-      const busyNearby = !recent && !soon && anyGap !== null && anyGap < 7;
+      // The crowd window is shared with the ✦ engine (partTypes.mjs): an
+      // assignment 10 days away is neither "recent" nor "busy nearby" in either
+      // entry point, and nothing here may disagree with suggest.js about it.
+      const recent = d !== null && d < CROWD_WINDOW_DAYS;
+      const soon = u !== null && u < CROWD_WINDOW_DAYS;
+      const busyNearby = !recent && !soon && anyGap !== null && anyGap < CROWD_WINDOW_DAYS;
       if (recent || soon) w *= 0.1;
       else if (busyNearby) w *= 0.3;
       // Personal cadence is global across assignment categories. It is a strong

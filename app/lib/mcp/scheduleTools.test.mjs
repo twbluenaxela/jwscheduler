@@ -130,7 +130,8 @@ test('重複搭檔檢查標示前後次數，沒有重複時明確說明', async
     parts: [{ partKey: 'm0', partNum: 5, title: '傳道示範', cat: 'ministry', roleLabel: '學生/助手' }], assignments });
   let weeks = [pairWeek(1, today, pair('mw1_m0_0', 'mw1_m0_1', '甲', '乙')),
     pairWeek(2, laterIso, pair('mw2_m0_0', 'mw2_m0_1', '甲', '乙'))];
-  const db = { congregation: { findUnique: async () => ({ people: [], weeks, weekendRows: [] }) } };
+  let people = [];
+  const db = { congregation: { findUnique: async () => ({ people, weeks, weekendRows: [] }) } };
   const call = async (name, args) => (await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call',
     params: { name, arguments: args } }, { db, congregationId: 1, user: { role: 'ADMIN' } }, scheduleTools)).result;
 
@@ -140,13 +141,28 @@ test('重複搭檔檢查標示前後次數，沒有重複時明確說明', async
   assert.match(lines[1], /5 傳道示範：甲 \+ 乙 ⚠ 14 天前搭檔過（共 1 次）/);
   assert.equal(repeated.structuredContent.data.repeats.length, 2);
   assert.equal(repeated.structuredContent.data.repeats[0].slotId0, 'mw1_m0_0');
+  assert.deepEqual(repeated.structuredContent.data.mixed, []);
 
   // Different partners: nothing repeated, and the reader is told so.
   weeks = [pairWeek(1, today, pair('mw1_m0_0', 'mw1_m0_1', '甲', '乙')),
     pairWeek(2, laterIso, pair('mw2_m0_0', 'mw2_m0_1', '乙', '丙'))];
   const fresh = await call('check_pairs', { weeks: 8 });
-  assert.equal(fresh.content[0].text, '沒有重複搭檔');
+  assert.equal(fresh.content[0].text, '沒有重複或男女搭配的搭檔');
   assert.deepEqual(fresh.structuredContent.data.repeats, []);
+  assert.deepEqual(fresh.structuredContent.data.mixed, []);
+
+  // S-38: a brother + sister demo is flagged for confirmation even though the
+  // two have never served together before.
+  people = [
+    { id: 1, name: '甲', status: 'active', tags: ['傳道示範'], gender: 'M' },
+    { id: 2, name: '乙', status: 'active', tags: ['傳道示範'], gender: 'F' },
+  ];
+  weeks = [pairWeek(1, today, pair('mw1_m0_0', 'mw1_m0_1', '甲', '乙'))];
+  const mixed = await call('check_pairs', { weeks: 8 });
+  assert.match(mixed.content[0].text, /5 傳道示範：甲 \+ 乙 ⚠ 男女搭配，請確認是否為家人/);
+  assert.equal(mixed.structuredContent.data.mixed.length, 1);
+  assert.equal(mixed.structuredContent.data.mixed[0].slotId0, 'mw1_m0_0');
+  assert.deepEqual(mixed.structuredContent.data.repeats, []);
 });
 
 test('修改指派在重複搭檔時加警告，force 也一樣，新搭檔與空搭檔不加', async () => {
@@ -181,6 +197,41 @@ test('修改指派在重複搭檔時加警告，force 也一樣，新搭檔與�
   const emptyCounterpart = await invoke('乙', '學生', true);
   assert.doesNotMatch(emptyCounterpart.content[0].text, /⚠/);
   assert.equal('pairWarning' in emptyCounterpart.structuredContent.data, false);
+});
+
+test('修改指派在男女搭配時加警告、不阻擋，同性別或空搭檔則不加', async () => {
+  const db = makeFakeDb({ weeks: [week], people: [], congregations: [{ id: 1 }] });
+  const people = [
+    { id: 1, name: '甲', status: 'active', tags: ['傳道示範'], gender: 'F' },
+    { id: 2, name: '乙', status: 'active', tags: ['傳道示範'], gender: 'M' },
+    { id: 3, name: '丙', status: 'active', tags: ['傳道示範'], gender: 'F' },
+  ];
+  const demoPart = { partKey: 'm0', partNum: 5, title: '傳道示範', cat: 'ministry', roleLabel: '學生/助手' };
+  // 甲 (sister) already holds the student slot; 乙 is a brother.
+  const target = { ...week, parts: [week.parts[0], demoPart], assignments: [{ slotId: 'mw42_m0_0', name: '甲' }] };
+  db.congregation.findUnique = async () => ({ people, weeks: [target], weekendRows: [] });
+  const ctx = { db, congregationId: 1, user: { role: 'ADMIN', congregationId: 1, displayName: '管理員' } };
+  const invoke = async (person, role) => (await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+    name: 'assign_midweek', arguments: { date: '2027-01-02', part: '示範', role, person },
+  } }, ctx, scheduleTools)).result;
+
+  // S-38: a brother assisting a sister is a warning only — it must not block a
+  // write even without `force`.
+  const mixed = await invoke('乙', '助手');
+  assert.equal(mixed.isError, undefined);
+  assert.match(mixed.content[0].text, /⚠ 與 甲 性別不同（姊妹），請確認是否為家人$/);
+  assert.deepEqual(mixed.structuredContent.data.mixedGender, { with: '甲' });
+  assert.equal('pairWarning' in mixed.structuredContent.data, false);
+
+  // Same gender → silent.
+  const same = await invoke('丙', '助手');
+  assert.doesNotMatch(same.content[0].text, /⚠/);
+  assert.equal('mixedGender' in same.structuredContent.data, false);
+
+  // Empty counterpart → silent.
+  const empty = await invoke('乙', '學生');
+  assert.doesNotMatch(empty.content[0].text, /⚠/);
+  assert.equal('mixedGender' in empty.structuredContent.data, false);
 });
 
 test('訂閱輸出含 VEVENT', async () => {
