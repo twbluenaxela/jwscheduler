@@ -34,7 +34,7 @@ function WhoSlot({ slotId, catKey, ctxLabel, defaultName, getAssign, openSheet, 
   if (ghost) {
     return (
       <span className="who who--ghost">
-        <span className="who__ghost-name">{ghost}</span>
+        <span className="who__ghost-name" onClick={() => openSheet(slotId, catKey, ctxLabel, '', slotOpts)}>{ghost}</span>
         <button className="who__ghost-btn" title="接受" onClick={() => onAccept?.(slotId, ghost)}>✓</button>
         <button className="who__ghost-btn who__ghost-btn--clear" title="清除" onClick={() => onClear?.(slotId)}>✕</button>
       </span>
@@ -73,6 +73,19 @@ function PairSlot({ baseId, catKeys, ctxLabel, defaultNames, roleLabels, getAssi
         slotOpts={secondOpts}
         {...ghostProps}
       />
+      {/* Edit mode only (secondOpts is set from editMode): drop the helper slot
+          in one tap, straight on the row — no sheet, no hidden text button. */}
+      {secondOpts?.onRemoveSlot && (
+        <button
+          type="button"
+          className="who-remove"
+          aria-label={`移除${label1}欄位`}
+          title={`移除${label1}欄位`}
+          onClick={secondOpts.onRemoveSlot}
+        >
+          <Icon name="minus" />
+        </button>
+      )}
       {repeat && (
         <span
           className="pair-repeat-flag"
@@ -170,7 +183,7 @@ function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet
           aria-label={`為「${part.title}」加入${helperLabel}欄位`}
           onClick={addHelper}
         >
-          ＋ {helperLabel}
+          <Icon name="plus" /> {helperLabel}
         </button>
       )}
     </>
