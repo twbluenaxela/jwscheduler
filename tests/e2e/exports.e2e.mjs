@@ -12,6 +12,16 @@
 // PDF 版面, 下載 PDF, 匯出 Excel, 列印), 指派分布 (grid + 個人檢視), 人員 (iCal +
 // 複製行事曆連結), 總覽 複製文字, 書刊 S-28 列印 + 正式表格下載, 服務 (下載 PDF / 匯出 JPG).
 //
+// clean image: on top of "it is the right node at the right size", every raster
+// output (clipboard PNG, downloaded JPG, the JPEGs embedded in each PDF) is
+// decoded and judged on its own pixels — no transparent/rounded corners, no
+// border or shadow line along an edge, no dead background band at the bottom or
+// right, four matching corner colours — and every capture node is checked for
+// content overflowing past its right edge. These checks are SOFT: each test
+// collects its failures and asserts them once at the end, so one run reports
+// every unclean export instead of stopping at the first. The measured stats are
+// written to tests/e2e/artifacts/exports/clean-report.json.
+//
 //   npm run test:e2e
 //
 // Set BASE_URL to test an already-running server instead of spawning `next dev`.
@@ -30,9 +40,12 @@ import { FIXTURE_WEEKS } from '../../app/test-fixtures/midweek-pdf/fixtureWeeks.
 import { FIXTURE_NOW, fixtureWeekendGetAssign, weekendFixtureRows } from '../../app/test-fixtures/weekend-pdf/fixtureRows.mjs';
 import {
   ARTIFACTS,
+  analyzeImage,
+  assertCleanImage,
   decodePng,
   ensureArtifacts,
   jpegSize,
+  pdfJpegStreams,
   readPdf,
   readXlsx,
   startDevServer,
@@ -42,6 +55,12 @@ const OUT = path.join(ARTIFACTS, 'exports');
 const ROUTE = '/test-fixtures/exports';
 const DESKTOP = { width: 1280, height: 900 };
 const PHONE = { width: 390, height: 844 };
+
+// The clean-image report (one entry per analysed raster, product-wide per run)
+// and the writers of it live below, but the path is needed by `before`, which
+// Node runs before the rest of this module's top level has finished evaluating.
+const CLEAN_REPORT = path.join(OUT, 'clean-report.json');
+const CLEAN_STATS = [];
 
 let server;
 let baseUrl;
@@ -60,6 +79,9 @@ const IGNORED_CONSOLE = [
 before(async () => {
   ensureArtifacts();
   fs.mkdirSync(OUT, { recursive: true });
+  // Each run reports its own stats; a stale report from an earlier run would
+  // read as if this run had analysed images it never touched.
+  fs.rmSync(CLEAN_REPORT, { force: true });
   const started = await startDevServer(`${ROUTE}/midweek`);
   baseUrl = started.baseUrl;
   server = started.stop;
@@ -224,10 +246,78 @@ function assertSilent({ errors, dialogs }, label, expectedAlerts = 0) {
   assert.equal(dialogs.length, expectedAlerts, `${label}: expected ${expectedAlerts} alert(s), got ${dialogs.join(' | ')}`);
 }
 
+/* ===================== soft "clean image" checks ===================== */
+
+// One run reports everything: a clean-image failure is collected, not thrown, so
+// the rest of the test (its size assertions and the other images) still runs and
+// the whole list is asserted once at the end via `assert.deepEqual(failures, [])`.
+function softCleanImage(failures, stats, opts) {
+  let problems = [];
+  try {
+    assertCleanImage(stats, opts);
+  } catch (error) {
+    problems = String(error.message ?? error).split('\n');
+    failures.push(...problems);
+  }
+  CLEAN_STATS.push({ label: opts.label, mime: opts.mime, ...stats, failures: problems });
+  fs.writeFileSync(CLEAN_REPORT, `${JSON.stringify(CLEAN_STATS, null, 2)}\n`);
+}
+
+// Decode → measure → judge, never throwing: an image that cannot be decoded is a
+// reported failure rather than an aborted test. Extra options (`allowBlankRight`)
+// are passed straight to `assertCleanImage`.
+async function cleanImage(failures, page, bytes, { label, mime = 'image/jpeg', ...opts }) {
+  let stats;
+  try {
+    stats = await analyzeImage(page, bytes, mime);
+  } catch (error) {
+    failures.push(`${label}: the image could not be analysed (${error.message})`);
+    return null;
+  }
+  softCleanImage(failures, stats, { label, mime, ...opts });
+  return stats;
+}
+
+// The pages of a downloaded PDF are its embedded JPEG captures (pdfWriter writes
+// them verbatim), so each one is judged exactly like a downloaded JPG.
+async function cleanPdf(failures, page, bytes, label) {
+  const streams = pdfJpegStreams(bytes);
+  if (!streams.length) {
+    failures.push(`${label}: no page image could be read out of the PDF, so it was not analysed`);
+    return 0;
+  }
+  for (let i = 0; i < streams.length; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await cleanImage(failures, page, streams[i].bytes, { label: `${label} 第 ${i + 1} 頁`, mime: 'image/jpeg' });
+  }
+  return streams.length;
+}
+
+// Content wider than the capture node's own box is sliced off in the picture —
+// this is the "names sticking out past the section bars" report. `first` keeps
+// the check on the same node the test boxed (`.card` also matches the sidebar's
+// vacancy card).
+async function softOverflow(failures, page, selector, label, { first = false } = {}) {
+  const nodes = await page.evaluate(({ sel, onlyFirst }) => {
+    const found = [...document.querySelectorAll(sel)];
+    return (onlyFirst ? found.slice(0, 1) : found)
+      .map((node) => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
+  }, { sel: selector, onlyFirst: first });
+  nodes.forEach((node, index) => {
+    if (node.scrollWidth > node.clientWidth + 1) {
+      failures.push(
+        `${label}: ${selector}${nodes.length > 1 ? ` #${index}` : ''} overflows its right edge — `
+          + `scrollWidth ${node.scrollWidth} > clientWidth ${node.clientWidth} + 1`,
+      );
+    }
+  });
+}
+
 /* ===================== 週中 匯出 ===================== */
 
 test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real output', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'midweek');
+  const failures = [];
   try {
     const week = FIXTURE_WEEKS[0];
     const card = await boxOf(page, '.card');
@@ -259,7 +349,10 @@ test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
     assert.equal(jpg.suggested, `${week.dateLabel}.jpg`);
-    assertJpegOf(fs.readFileSync(jpg.file), card, { label: '週中 JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    assertJpegOf(jpgBytes, card, { label: '週中 JPG', filename: jpg.suggested });
+    await cleanImage(failures, page, jpgBytes, { label: '週中 JPG' });
+    await softOverflow(failures, page, '.card', '週中 JPG', { first: true });
 
     // ── 複製圖片到剪貼簿 ──
     await clearClipboard(page);
@@ -271,6 +364,7 @@ test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     const pngDrift = Math.abs(image.width / 2 - card.width) / card.width;
     assert.ok(pngDrift <= 0.02, `clipboard PNG is ${image.width}px wide, card is ${card.width.toFixed(0)}px`);
     fs.writeFileSync(path.join(OUT, 'midweek-clipboard.png'), Buffer.from(png, 'base64'));
+    await cleanImage(failures, page, Buffer.from(png, 'base64'), { label: '週中 複製圖片', mime: 'image/png' });
 
     // ── 匯出 Excel ──
     await openExport(page);
@@ -298,7 +392,10 @@ test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     const pdfDrift = Math.abs(parsed.images[0].height / 2 - stage.height) / stage.height;
     assert.ok(pdfDrift <= 0.02, `PDF image is ${(parsed.images[0].height / 2).toFixed(0)}px tall, stage is ${stage.height.toFixed(0)}px`);
     assert.equal(parsed.images[0].width, 1920, `PDF image is ${parsed.images[0].width}px wide, expected the 960px stage at 2×`);
+    await cleanPdf(failures, page, parsed.bytes, '週中 PDF');
+    await softOverflow(failures, page, '.print-stage > .card', '週中 PDF 來源');
 
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '週中 export menu', 1);
   } finally {
     await page.close();
@@ -307,6 +404,7 @@ test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
 
 test('週中 匯出 in EDIT mode captures the read-only stage, not the editable card', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'midweek', { query: '?editing=1' });
+  const failures = [];
   try {
     assert.equal(await page.evaluate(() => document.body.classList.contains('editing')), true);
     // The live card carries the edit bar; the stage card does not. Different
@@ -317,7 +415,10 @@ test('週中 匯出 in EDIT mode captures the read-only stage, not the editable 
 
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
-    assertJpegOf(fs.readFileSync(jpg.file), stage, { label: '週中 edit JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    assertJpegOf(jpgBytes, stage, { label: '週中 edit JPG', filename: jpg.suggested });
+    await cleanImage(failures, page, jpgBytes, { label: '週中 edit JPG' });
+    await softOverflow(failures, page, '.print-stage > .card', '週中 edit JPG');
 
     await clearClipboard(page);
     await openExport(page);
@@ -326,7 +427,9 @@ test('週中 匯出 in EDIT mode captures the read-only stage, not the editable 
     const image = decodePng(Buffer.from(png, 'base64'));
     const stageDrift = Math.abs(image.height / 2 - stage.height) / stage.height;
     assert.ok(stageDrift <= 0.02, `edit-mode clipboard PNG is ${image.height / 2}px tall, stage is ${stage.height.toFixed(0)}px`);
+    await cleanImage(failures, page, Buffer.from(png, 'base64'), { label: '週中 edit 複製圖片', mime: 'image/png' });
 
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '週中 edit JPG');
   } finally {
     await page.close();
@@ -335,6 +438,7 @@ test('週中 匯出 in EDIT mode captures the read-only stage, not the editable 
 
 test('週中 cancelled week: 複製文字 is the 暫停 notice and the PDF is one page', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'midweek', { query: '?week=2' });
+  const failures = [];
   try {
     const week = FIXTURE_WEEKS[2];
     assert.ok(isMidweekSuspended(week), 'fixture week 2 is not suspended');
@@ -351,15 +455,23 @@ test('週中 cancelled week: 複製文字 is the 暫停 notice and the PDF is on
 
     await openExport(page);
     const pdf = await download(page, () => clickItem(page, '下載 PDF'));
-    readPdf(pdf.file, { pages: 1, images: 1 });
+    const cancelledPdf = readPdf(pdf.file, { pages: 1, images: 1 });
+    await cleanPdf(failures, page, cancelledPdf.bytes, '週中 暫停 PDF');
 
     // A suspended week still exports a JPG — of the notice card. Read mode
     // captures the live card (the one a phone is looking at), so compare with it.
     const card = await boxOf(page, '.card');
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
-    assertJpegOf(fs.readFileSync(jpg.file), card, { label: '週中 暫停 JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    assertJpegOf(jpgBytes, card, { label: '週中 暫停 JPG', filename: jpg.suggested });
+    // The notice strip is ONE left-aligned line on a flat tint by design: the
+    // card is as wide as the column, the text only reaches part of it, so a
+    // blank right-hand band is the intended picture here and not a capture bug.
+    await cleanImage(failures, page, jpgBytes, { label: '週中 暫停 JPG', allowBlankRight: true });
+    await softOverflow(failures, page, '.card', '週中 暫停 JPG', { first: true });
 
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '週中 cancelled week', 1);
   } finally {
     await page.close();
@@ -368,13 +480,18 @@ test('週中 cancelled week: 複製文字 is the 暫停 notice and the PDF is on
 
 test('週中 JPG on a PHONE is the stacked mobile card', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(phoneContext, 'midweek');
+  const failures = [];
   try {
     const card = await boxOf(page, '.card');
     assert.ok(card.width <= 390, `phone card is ${card.width}px wide`);
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
-    const size = assertJpegOf(fs.readFileSync(jpg.file), card, { label: 'phone 週中 JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = assertJpegOf(jpgBytes, card, { label: 'phone 週中 JPG', filename: jpg.suggested });
     assert.ok(size.width < 960 * 2, 'the phone export captured the desktop stage, not the phone card');
+    await cleanImage(failures, page, jpgBytes, { label: 'phone 週中 JPG' });
+    await softOverflow(failures, page, '.card', 'phone 週中 JPG', { first: true });
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, 'phone 週中 JPG');
   } finally {
     await page.close();
@@ -385,6 +502,7 @@ test('週中 JPG on a PHONE is the stacked mobile card', { timeout: 300_000 }, a
 
 test('週末 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real output', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'weekend', { init: freezeClock });
+  const failures = [];
   try {
     const rows = weekendFixtureRows();
     const visible = await page.evaluate(() => document.querySelectorAll('.wk-table tbody tr').length);
@@ -414,8 +532,12 @@ test('週末 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
     assert.match(jpg.suggested, /^週末聚會_.*\.jpg$/, `unexpected name ${jpg.suggested}`);
-    const size = assertJpegOf(fs.readFileSync(jpg.file), live, { label: '週末 JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = assertJpegOf(jpgBytes, live, { label: '週末 JPG', filename: jpg.suggested });
     assert.ok(size.width > 1920, `週末 JPG is ${size.width}px wide — that is the print stage, not the live table`);
+    await cleanImage(failures, page, jpgBytes, { label: '週末 JPG' });
+    await softOverflow(failures, page, '.wk-wrap', '週末 JPG');
+    await softOverflow(failures, page, '.wk-table', '週末 JPG 表格');
 
     await clearClipboard(page);
     await openExport(page);
@@ -425,6 +547,7 @@ test('週末 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     const image = decodePng(Buffer.from(png, 'base64'));
     const pngDrift = Math.abs(image.width / 2 - live.width) / live.width;
     assert.ok(pngDrift <= 0.02, `週末 clipboard PNG is ${image.width / 2}px wide, table is ${live.width.toFixed(0)}px`);
+    await cleanImage(failures, page, Buffer.from(png, 'base64'), { label: '週末 複製圖片', mime: 'image/png' });
 
     await openExport(page);
     const xlsx = await download(page, () => clickItem(page, '匯出 Excel'));
@@ -441,9 +564,12 @@ test('週末 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
     const pdf = await download(page, () => clickItem(page, '下載 PDF'));
     assert.match(pdf.suggested, /^週末聚會_.*\.pdf$/);
     const chunks = await page.evaluate(() => document.querySelectorAll('.print-stage--weekend > *').length);
-    readPdf(pdf.file, { pages: chunks, images: chunks });
+    const weekendPdf = readPdf(pdf.file, { pages: chunks, images: chunks });
+    await cleanPdf(failures, page, weekendPdf.bytes, '週末 PDF');
+    await softOverflow(failures, page, '.print-stage--weekend > *', '週末 PDF 來源');
     assert.ok(live.width > 0);
 
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '週末 export menu', 1);
   } finally {
     await page.close();
@@ -452,15 +578,19 @@ test('週末 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
 
 test('週末 匯出 in EDIT mode: JPG/複製圖片 use the print stage, not the edit inputs', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'weekend', { query: '?editing=1', init: freezeClock });
+  const failures = [];
   try {
     assert.ok(await page.locator('.we-edit-cell').count(), 'weekend edit mode did not render its edit inputs');
     const stageNode = await boxOf(page, '.print-stage--weekend > *');
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
-    const size = jpegSize(fs.readFileSync(jpg.file));
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = jpegSize(jpgBytes);
     assert.equal(size.width, 1920);
     const drift = Math.abs(size.height / 2 - stageNode.height) / stageNode.height;
     assert.ok(drift <= 0.02, `edit JPG is ${(size.height / 2).toFixed(0)}px tall, stage chunk is ${stageNode.height.toFixed(0)}px`);
+    await cleanImage(failures, page, jpgBytes, { label: '週末 edit JPG' });
+    await softOverflow(failures, page, '.print-stage--weekend > *', '週末 edit JPG');
 
     await clearClipboard(page);
     await openExport(page);
@@ -470,7 +600,9 @@ test('週末 匯出 in EDIT mode: JPG/複製圖片 use the print stage, not the 
     const image = decodePng(Buffer.from(png, 'base64'));
     const pngDrift = Math.abs(image.height / 2 - stageNode.height) / stageNode.height;
     assert.ok(pngDrift <= 0.02, `edit clipboard PNG is ${(image.height / 2).toFixed(0)}px tall, stage chunk is ${stageNode.height.toFixed(0)}px`);
+    await cleanImage(failures, page, Buffer.from(png, 'base64'), { label: '週末 edit 複製圖片', mime: 'image/png' });
 
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '週末 edit JPG');
   } finally {
     await page.close();
@@ -479,6 +611,7 @@ test('週末 匯出 in EDIT mode: JPG/複製圖片 use the print stage, not the 
 
 test('週末 JPG on a PHONE captures the live card list, not the desktop table', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(phoneContext, 'weekend', { init: freezeClock });
+  const failures = [];
   try {
     const cards = await page.locator('.wk-cards .wk-card').count();
     assert.ok(cards > 0, 'phone weekend view did not render its card list');
@@ -488,8 +621,12 @@ test('週末 JPG on a PHONE captures the live card list, not the desktop table',
     assert.ok(live.width <= 390, `phone .wk-wrap is ${live.width}px wide`);
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
-    const size = assertJpegOf(fs.readFileSync(jpg.file), live, { label: 'phone 週末 JPG', filename: jpg.suggested });
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = assertJpegOf(jpgBytes, live, { label: 'phone 週末 JPG', filename: jpg.suggested });
     assert.ok(size.width < 1920, `phone 週末 JPG is ${size.width}px wide — that is the print stage`);
+    await cleanImage(failures, page, jpgBytes, { label: 'phone 週末 JPG' });
+    await softOverflow(failures, page, '.wk-wrap', 'phone 週末 JPG');
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, 'phone 週末 JPG');
   } finally {
     await page.close();
@@ -500,6 +637,7 @@ test('週末 JPG on a PHONE captures the live card list, not the desktop table',
 
 test('匯出 page: 分享圖片 is a zip with one JPG per week, names aligned', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'import');
+  const failures = [];
   try {
     assert.equal(await page.locator('.exp-card').count(), 5, 'the export cards did not render');
     const [event] = await Promise.all([
@@ -524,7 +662,11 @@ test('匯出 page: 分享圖片 is a zip with one JPG per week, names aligned', 
       assert.equal(bytes[0], 0xff, `${name} is not a JPEG`);
       assert.equal(bytes[1], 0xd8);
       assert.ok(jpegSize(bytes).width > 100, `${name} has no SOF size`);
+      // eslint-disable-next-line no-await-in-loop
+      await cleanImage(failures, page, bytes, { label: `分享圖片 zip ${name}` });
     }
+    await softOverflow(failures, page, '.print-stage > *', '分享圖片 zip');
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '匯出 分享圖片');
   } finally {
     await page.close();
@@ -533,6 +675,7 @@ test('匯出 page: 分享圖片 is a zip with one JPG per week, names aligned', 
 
 test('匯出 page: PDF 版面 honours the chosen layout, 下載 PDF is one page per week', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'import');
+  const failures = [];
   try {
     // ── PDF 版面 ──
     await page.locator('.exp-card', { hasText: 'PDF 版面' }).click();
@@ -548,7 +691,8 @@ test('匯出 page: PDF 版面 honours the chosen layout, 下載 PDF is one page 
     ]);
     const gridFile = path.join(OUT, `import-layout-${gridEvent.suggestedFilename()}`);
     await gridEvent.saveAs(gridFile);
-    readPdf(gridFile, { pages: expectedPages });
+    const gridPdf = readPdf(gridFile, { pages: expectedPages });
+    await cleanPdf(failures, page, gridPdf.bytes, 'PDF 版面');
     await sheet.waitFor({ state: 'hidden', timeout: 15_000 });
 
     // ── 下載 PDF (one per week) ──
@@ -558,7 +702,10 @@ test('匯出 page: PDF 版面 honours the chosen layout, 下載 PDF is one page 
     ]);
     const pdfFile = path.join(OUT, `import-${pdfEvent.suggestedFilename()}`);
     await pdfEvent.saveAs(pdfFile);
-    readPdf(pdfFile, { pages: FIXTURE_WEEKS.length, images: FIXTURE_WEEKS.length });
+    const weekPdf = readPdf(pdfFile, { pages: FIXTURE_WEEKS.length, images: FIXTURE_WEEKS.length });
+    await cleanPdf(failures, page, weekPdf.bytes, '下載 PDF');
+    await softOverflow(failures, page, '.print-stage > *', '下載 PDF 來源');
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '匯出 PDF');
   } finally {
     await page.close();
@@ -567,6 +714,7 @@ test('匯出 page: PDF 版面 honours the chosen layout, 下載 PDF is one page 
 
 test('匯出 page: 匯出 Excel holds every week, 列印 opens one page per week and calls print()', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'import');
+  const failures = [];
   try {
     const [xlsxEvent] = await Promise.all([
       page.waitForEvent('download', { timeout: 180_000 }),
@@ -599,6 +747,16 @@ test('匯出 page: 匯出 Excel holds every week, 列印 opens one page per week
     assert.equal(pages, FIXTURE_WEEKS.length, `print window has ${pages} pages, expected ${FIXTURE_WEEKS.length}`);
     const imgs = await popup.locator('section.page img').evaluateAll((els) => els.map((el) => el.getAttribute('src')?.slice(0, 23)));
     assert.ok(imgs.every((src) => src?.startsWith('data:image/jpeg')), `print pages do not embed JPEG captures: ${imgs.join(', ')}`);
+    // The printed pages ARE the raster export of the stage, so judge their
+    // pixels too (from the popup, where the data URLs live).
+    const pageSrcs = await popup.locator('section.page img').evaluateAll((els) => els.map((el) => el.getAttribute('src') ?? ''));
+    for (let i = 0; i < pageSrcs.length; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await cleanImage(failures, popup, Buffer.from(pageSrcs[i].split(',')[1] ?? '', 'base64'), {
+        label: `列印 第 ${i + 1} 頁`,
+      });
+    }
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '匯出 列印');
   } finally {
     await page.close();
@@ -609,6 +767,7 @@ test('匯出 page: 匯出 Excel holds every week, 列印 opens one page per week
 
 test('指派分布 總覽格線: 文字 / JPG / 複製圖片 / Excel / PDF', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'heatmap');
+  const failures = [];
   try {
     const card = await page.locator('.hm-root').boundingBox();
 
@@ -625,9 +784,12 @@ test('指派分布 總覽格線: 文字 / JPG / 複製圖片 / Excel / PDF', { t
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
     assert.match(jpg.suggested, /^指派分布_.*\.jpg$/, `unexpected name ${jpg.suggested}`);
-    const size = jpegSize(fs.readFileSync(jpg.file));
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = jpegSize(jpgBytes);
     const drift = Math.abs(size.width / 2 - card.width) / card.width;
     assert.ok(drift <= 0.02, `heatmap JPG is ${size.width / 2}px wide, card is ${card.width.toFixed(0)}px`);
+    await cleanImage(failures, page, jpgBytes, { label: '指派分布 總覽 JPG' });
+    await softOverflow(failures, page, '.hm-root', '指派分布 總覽 JPG');
 
     await clearClipboard(page);
     await openExport(page);
@@ -636,6 +798,7 @@ test('指派分布 總覽格線: 文字 / JPG / 複製圖片 / Excel / PDF', { t
     assert.ok(png, 'the clipboard holds no image after heatmap 複製圖片');
     const image = decodePng(Buffer.from(png, 'base64'));
     assert.ok(Math.abs(image.width / 2 - card.width) / card.width <= 0.02, `heatmap clipboard PNG is ${image.width}px wide`);
+    await cleanImage(failures, page, Buffer.from(png, 'base64'), { label: '指派分布 總覽 複製圖片', mime: 'image/png' });
 
     await openExport(page);
     const xlsx = await download(page, () => clickItem(page, '匯出 Excel'));
@@ -646,7 +809,9 @@ test('指派分布 總覽格線: 文字 / JPG / 複製圖片 / Excel / PDF', { t
 
     await openExport(page);
     const pdf = await download(page, () => clickItem(page, '下載 PDF'));
-    readPdf(pdf.file, { pages: 1, images: 1 });
+    const gridHeatPdf = readPdf(pdf.file, { pages: 1, images: 1 });
+    await cleanPdf(failures, page, gridHeatPdf.bytes, '指派分布 總覽 PDF');
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '指派分布 總覽', 1);
   } finally {
     await page.close();
@@ -655,6 +820,7 @@ test('指派分布 總覽格線: 文字 / JPG / 複製圖片 / Excel / PDF', { t
 
 test('指派分布 個人檢視: 文字 / JPG / PDF', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'heatmap');
+  const failures = [];
   try {
     await page.locator('.hm-name').first().click();
     const detail = page.locator('.hm-person');
@@ -675,12 +841,17 @@ test('指派分布 個人檢視: 文字 / JPG / PDF', { timeout: 300_000 }, asyn
     await openExport(page);
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
     assert.match(jpg.suggested, new RegExp(`^${name}-指派分布_.*\\.jpg$`), `unexpected name ${jpg.suggested}`);
-    const size = jpegSize(fs.readFileSync(jpg.file));
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = jpegSize(jpgBytes);
     assert.ok(Math.abs(size.width / 2 - box.width) / box.width <= 0.02, `person JPG is ${size.width / 2}px wide`);
+    await cleanImage(failures, page, jpgBytes, { label: '指派分布 個人檢視 JPG' });
+    await softOverflow(failures, page, '.hm-person', '指派分布 個人檢視 JPG');
 
     await openExport(page);
     const pdf = await download(page, () => clickItem(page, '下載 PDF'));
-    readPdf(pdf.file, { pages: 1, images: 1 });
+    const personPdf = readPdf(pdf.file, { pages: 1, images: 1 });
+    await cleanPdf(failures, page, personPdf.bytes, '指派分布 個人檢視 PDF');
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '指派分布 個人檢視', 1);
   } finally {
     await page.close();
@@ -792,6 +963,7 @@ test('書刊 S-28 表 downloads the filled official form', { timeout: 300_000 },
 
 test('服務 匯出: 下載 PDF and 匯出 JPG produce the month sheet', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'services');
+  const failures = [];
   try {
     await page.waitForFunction(() => document.querySelectorAll('.service-tabs button').length > 1);
     const nodeSizes = await page.evaluate(() => [...document.querySelectorAll('.print-stage--services > *')]
@@ -806,15 +978,30 @@ test('服務 匯出: 下載 PDF and 匯出 JPG produce the month sheet', { timeo
     assert.match(pdf.suggested, /^服務_.*\.pdf$/);
     const parsed = readPdf(pdf.file, { pages: 1, images: 1 });
     assert.ok(Math.abs(parsed.images[0].width / 2 - nodeSizes[0].width) / nodeSizes[0].width <= 0.02);
+    await cleanPdf(failures, page, parsed.bytes, '服務 PDF');
+    await softOverflow(failures, page, '.print-stage--services > *', '服務 PDF 來源');
 
     await openExport(page);
     // The menu closes while the stage re-renders, so wait for the button back.
     const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
     assert.match(jpg.suggested, /^服務_.*\.jpg$/);
-    const size = jpegSize(fs.readFileSync(jpg.file));
+    const jpgBytes = fs.readFileSync(jpg.file);
+    const size = jpegSize(jpgBytes);
     assert.equal(size.width, 1920, `服務 JPG is ${size.width}px wide`);
-    const drift = Math.abs(size.height / 2 - nodeSizes[0].height) / nodeSizes[0].height;
-    assert.ok(drift <= 0.02, `服務 JPG is ${(size.height / 2).toFixed(0)}px tall, sheet is ${nodeSizes[0].height.toFixed(0)}px`);
+    // Compared with the capture the SAME export path just put in the PDF, not
+    // with the permanent fixture sheet above. 服務 shows one category at a time,
+    // so 匯出 mounts its own sheet for the month the page is on — today's month —
+    // while the fixture's static stage is FIXTURE_MONTH. The two are legitimately
+    // different renders (November has five Sundays, December four), which is what
+    // read as "1077px tall, sheet is 1152px". Both images are the same node
+    // captured by the same code, so they must agree.
+    const drift = Math.abs(size.height - parsed.images[0].height) / parsed.images[0].height;
+    assert.ok(
+      drift <= 0.01,
+      `服務 JPG is ${size.height}px tall, the PDF's capture of the same sheet is ${parsed.images[0].height}px`,
+    );
+    await cleanImage(failures, page, jpgBytes, { label: '服務 JPG' });
+    assert.deepEqual(failures, [], 'unclean exports');
     assertSilent({ errors, dialogs }, '服務 匯出');
   } finally {
     await page.close();

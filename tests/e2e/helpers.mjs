@@ -418,6 +418,316 @@ export function jpegWidth(bytes) {
   return jpegSize(bytes).width;
 }
 
+/* ===================== image cleanliness ===================== */
+
+// Every embedded image in the PDFs this app writes is a JPEG stream carried
+// verbatim (`/Filter /DCTDecode`), so the captures inside a downloaded PDF can be
+// read back out and analysed like any other raster output.
+export function pdfJpegStreams(bytes) {
+  const text = Buffer.from(bytes).toString('latin1');
+  const out = [];
+  const re = /\/Subtype\s*\/Image\s*\/Width\s+(\d+)\s*\/Height\s+(\d+)[\s\S]*?\/Filter\s*\/DCTDecode\s*\/Length\s+(\d+)\s*>>\s*stream\r?\n/g;
+  let match = re.exec(text);
+  while (match) {
+    const start = match.index + match[0].length;
+    const length = Number(match[3]);
+    out.push({
+      width: Number(match[1]),
+      height: Number(match[2]),
+      bytes: Buffer.from(bytes).subarray(start, start + length),
+    });
+    match = re.exec(text);
+  }
+  return out;
+}
+
+// "Is this image clean?" measured from its own pixels, not from its size.
+//
+// Decoding happens inside the browser page (base64 → Blob → createImageBitmap →
+// canvas → getImageData), so PNG and JPEG are both covered without pulling an
+// image decoder into node. The stats that `assertCleanImage` judges:
+//
+//   width/height     pixel size
+//   transparentPx    pixels whose alpha < 255 (a PNG of a rounded card has them,
+//                    a JPEG never does)
+//   cornerAlpha      alpha at the four corners, [tl, tr, bl, br]
+//   cornerColors     the four corner pixel colours, [[r,g,b], ...]
+//   background       the most common colour of the four corners' 8×8 blocks —
+//                    "the page colour behind the card" for this image — or, when
+//                    the four corner colours disagree by > 24, the pixel just
+//                    inside the top edge in the middle (a rounded card's corner
+//                    colour is not a backdrop and makes every edge read bad)
+//   edge             fraction of the outermost 2px strip (per side) whose pixels
+//                    differ from `background` by > 24 in any channel: a card
+//                    border or a drop shadow shows up as a non-zero side
+//   blankBottom      fully background-coloured margin at the bottom, in px at 1×
+//                    (scanlines inward from the outermost row until a pixel is
+//                    not background, tolerance 24; the capture is 2×, so ÷2)
+//   blankRight       the same, measured from the right-most column inward
+//   darkEdgeLine     a straight 1–3px line running along an edge that is darker
+//                    than the background by > 24 over > 80% of that edge
+//
+// The capture ratio is fixed: every export goes through
+// `printPdf.js#capture`, which shoots at pixelRatio 2.
+export async function analyzeImage(page, bytes, mime = 'image/png') {
+  const base64 = Buffer.from(bytes).toString('base64');
+  return page.evaluate(async ({ b64, type }) => {
+    const binary = atob(b64);
+    const raw = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) raw[i] = binary.charCodeAt(i);
+
+    const bitmap = await createImageBitmap(new Blob([raw], { type }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    const { width, height } = canvas;
+    bitmap.close?.();
+    const data = ctx.getImageData(0, 0, width, height).data;
+
+    const TOL = 24;
+    const pixel = (x, y) => {
+      const i = (y * width + x) * 4;
+      return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+    };
+
+    let transparentPx = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 255) transparentPx += 1;
+
+    const corners = [
+      [0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1],
+    ];
+    const cornerColors = corners.map(([x, y]) => pixel(x, y).slice(0, 3));
+    const cornerAlpha = corners.map(([x, y]) => pixel(x, y)[3]);
+
+    // Most common colour across the four 8×8 corner blocks (quantised to 5 bits
+    // per channel so near-identical neighbours merge). This is the page/backdrop
+    // colour the edges are compared against.
+    const blockOrigins = [
+      [0, 0], [Math.max(0, width - 8), 0], [0, Math.max(0, height - 8)],
+      [Math.max(0, width - 8), Math.max(0, height - 8)],
+    ];
+    const buckets = new Map();
+    blockOrigins.forEach(([ox, oy]) => {
+      for (let y = oy; y < Math.min(oy + 8, height); y += 1) {
+        for (let x = ox; x < Math.min(ox + 8, width); x += 1) {
+          const [r, g, b] = pixel(x, y);
+          const key = `${r >> 3},${g >> 3},${b >> 3}`;
+          const bucket = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+          bucket.n += 1;
+          bucket.r += r;
+          bucket.g += g;
+          bucket.b += b;
+          buckets.set(key, bucket);
+        }
+      }
+    });
+    let best = null;
+    buckets.forEach((bucket) => { if (!best || bucket.n > best.n) best = bucket; });
+    const cornerGuess = best
+      ? [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)]
+      : cornerColors[0];
+    // Most-common-corner-colour only means "the backdrop" when the corners
+    // agree. Four different corner colours are the rounded/clipped card the
+    // clean-image checks exist to catch, and feeding that to the edge scan makes
+    // every edge strip read as ~100% non-background. So when the corners
+    // disagree, take the colour just inside the top edge, in the middle, which
+    // is what the card paints there.
+    let worstCorner = 0;
+    for (let a = 0; a < cornerColors.length; a += 1) {
+      for (let b = a + 1; b < cornerColors.length; b += 1) {
+        for (let c = 0; c < 3; c += 1) {
+          worstCorner = Math.max(worstCorner, Math.abs(cornerColors[a][c] - cornerColors[b][c]));
+        }
+      }
+    }
+    const background = worstCorner > TOL
+      ? pixel(Math.floor(width / 2), Math.min(1, height - 1)).slice(0, 3)
+      : cornerGuess;
+
+    const differs = (px) => Math.abs(px[0] - background[0]) > TOL
+      || Math.abs(px[1] - background[1]) > TOL
+      || Math.abs(px[2] - background[2]) > TOL;
+    const darker = (px) => (background[0] - px[0]) > TOL
+      || (background[1] - px[1]) > TOL
+      || (background[2] - px[2]) > TOL;
+
+    // Fraction of a 2px edge strip whose pixels are not the background colour.
+    const stripFraction = (side) => {
+      let off = 0;
+      let total = 0;
+      if (side === 'top' || side === 'bottom') {
+        const ys = side === 'top' ? [0, 1] : [height - 2, height - 1];
+        ys.forEach((y) => {
+          for (let x = 0; x < width; x += 1) {
+            total += 1;
+            if (differs(pixel(x, y))) off += 1;
+          }
+        });
+      } else {
+        const xs = side === 'left' ? [0, 1] : [width - 2, width - 1];
+        xs.forEach((x) => {
+          for (let y = 0; y < height; y += 1) {
+            total += 1;
+            if (differs(pixel(x, y))) off += 1;
+          }
+        });
+      }
+      return total ? off / total : 0;
+    };
+
+    // A straight 1–3px line of darker-than-background colour covering most of an
+    // edge (a border or shadow rule, not a photo's natural edge).
+    const lineAt = (side, offset) => {
+      let dark = 0;
+      let total = 0;
+      if (side === 'top' || side === 'bottom') {
+        const y = side === 'top' ? offset : height - 1 - offset;
+        if (y < 0 || y >= height) return 0;
+        for (let x = 0; x < width; x += 1) {
+          total += 1;
+          if (darker(pixel(x, y))) dark += 1;
+        }
+      } else {
+        const x = side === 'left' ? offset : width - 1 - offset;
+        if (x < 0 || x >= width) return 0;
+        for (let y = 0; y < height; y += 1) {
+          total += 1;
+          if (darker(pixel(x, y))) dark += 1;
+        }
+      }
+      return total ? dark / total : 0;
+    };
+
+    const sides = ['top', 'right', 'bottom', 'left'];
+    const edge = Object.fromEntries(sides.map((side) => [side, stripFraction(side)]));
+    let darkEdgeLine = false;
+    let darkEdgeSide = null;
+    sides.forEach((side) => {
+      for (let offset = 0; offset < 3; offset += 1) {
+        if (lineAt(side, offset) > 0.8) {
+          darkEdgeLine = true;
+          darkEdgeSide = darkEdgeSide ?? side;
+        }
+      }
+    });
+
+    // Fully background-coloured margin, counting inward from the outermost
+    // row/column until a non-background pixel appears. Reported at 1× because
+    // every capture is taken at 2×.
+    let blankRows = 0;
+    for (let y = height - 1; y >= 0; y -= 1) {
+      let clean = true;
+      for (let x = 0; x < width; x += 1) {
+        if (differs(pixel(x, y))) { clean = false; break; }
+      }
+      if (!clean) break;
+      blankRows += 1;
+    }
+    let blankCols = 0;
+    for (let x = width - 1; x >= 0; x -= 1) {
+      let clean = true;
+      for (let y = 0; y < height; y += 1) {
+        if (differs(pixel(x, y))) { clean = false; break; }
+      }
+      if (!clean) break;
+      blankCols += 1;
+    }
+
+    return {
+      width,
+      height,
+      transparentPx,
+      cornerAlpha,
+      cornerColors,
+      background,
+      edge,
+      blankBottom: Math.round(blankRows / 2),
+      blankRight: Math.round(blankCols / 2),
+      darkEdgeLine,
+      darkEdgeSide,
+    };
+  }, { b64: base64, type: mime });
+}
+
+// The rules for "this export is a clean picture of the card":
+//   - a PNG must be fully opaque, corners included (no transparent or
+//     rounded-off corners pasting as black on Edge/Windows),
+//   - no edge strip may carry a border/shadow line,
+//   - no more than 48px (at 1×) of dead background along the bottom or right
+//     (`allowBlankRight` waives the right-hand band for a picture that IS a
+//     left-aligned notice strip on a flat tint),
+//   - the four corners must agree in colour (a rounded card on a different
+//     backdrop reads as four different corner colours).
+// Every message names the label and carries the measured numbers. All failures
+// are collected so one image reports all of its problems, not just the first.
+export function assertCleanImage(stats, { label, mime = 'image/jpeg', allowBlankRight = false } = {}) {
+  const name = label ?? 'image';
+  const problems = [];
+  const pct = (value) => `${(value * 100).toFixed(1)}%`;
+
+  if (/png/i.test(mime)) {
+    if (stats.transparentPx !== 0) {
+      problems.push(`${name}: PNG has ${stats.transparentPx} transparent pixel(s) (need 0)`);
+    }
+    if (stats.cornerAlpha.some((alpha) => alpha !== 255)) {
+      problems.push(
+        `${name}: PNG corner alpha is ${JSON.stringify(stats.cornerAlpha)} `
+          + '(tl,tr,bl,br — need 255 at all four: the corners are rounded off or clipped)',
+      );
+    }
+  }
+
+  // A border or shadow is a LINE that covers the whole edge, so the edge strip
+  // reads as ~100% non-background (darkEdgeLine below is the precise test for
+  // it). A fraction well under that is content that legitimately reaches the
+  // edge: the 週中 section-header bars (`--treasures` / `--ministry` /
+  // `--living`) run edge to edge, which is 2.5–2.7% of a page-height edge, and
+  // the 服務 sheet's grey table heads reach ~11%. A limit of 2% flagged every
+  // one of those pages. 50% still catches any real edge line.
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    const value = stats.edge?.[side] ?? 0;
+    if (value >= 0.5) {
+      problems.push(
+        `${name}: ${side} edge strip is ${pct(value)} non-background (limit 50%) — `
+          + 'a border or shadow line is in the picture',
+      );
+    }
+  }
+  if (stats.darkEdgeLine) {
+    problems.push(
+      `${name}: a dark 1–3px line runs along the ${stats.darkEdgeSide ?? 'edge'} `
+        + `(background ${JSON.stringify(stats.background)}) — card border/shadow captured`,
+    );
+  }
+  if (stats.blankBottom > 48) {
+    problems.push(`${name}: ${stats.blankBottom}px of blank margin at the bottom at 1× (limit 48)`);
+  }
+  if (!allowBlankRight && stats.blankRight > 48) {
+    problems.push(`${name}: ${stats.blankRight}px of blank margin at the right at 1× (limit 48)`);
+  }
+
+  const colors = stats.cornerColors ?? [];
+  let worst = 0;
+  for (let a = 0; a < colors.length; a += 1) {
+    for (let b = a + 1; b < colors.length; b += 1) {
+      for (let c = 0; c < 3; c += 1) {
+        worst = Math.max(worst, Math.abs(colors[a][c] - colors[b][c]));
+      }
+    }
+  }
+  if (worst > 24) {
+    problems.push(
+      `${name}: the four corner colours differ by up to ${worst} (limit 24) — `
+        + `${JSON.stringify(colors)}: the card sits on a different backdrop`,
+    );
+  }
+
+  if (problems.length) assert.fail(problems.join('\n'));
+  return stats;
+}
+
 /* ===================== XLSX reading ===================== */
 
 // Unzips a workbook and returns its sheet XML plus the plain text a spreadsheet

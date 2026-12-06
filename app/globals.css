@@ -3899,3 +3899,17 @@ body.editing .fit-to-screen__inner .row {
   .mw-type-chip { min-height: 24px; padding: 2px 8px; }
   .mw-type-label-input { min-height: 26px; }
 }
+
+/* ============================= Export capture =============================
+   `printPdf.js` adds `is-exporting` to <html> for the duration of a capture,
+   so a rule here can shape the exported picture without changing the screen.
+
+   The picture's bottom edge IS the card's edge. The 週末 table paints a
+   separator under EVERY row, including the last one — on screen the card's own
+   border sits right under it and closes the shape, but in the capture the card
+   border is flattened to transparent, so that last rule lands 1px above the
+   picture's bottom and reads as a stray dark line across the bottom of every
+   週末 JPG / PDF page. Drop that one rule while capturing. */
+html.is-exporting .wk-table tbody tr:last-child > td {
+  border-bottom-color: transparent;
+}
