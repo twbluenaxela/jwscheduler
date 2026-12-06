@@ -2,21 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as pdfLib from 'pdf-lib';
-import { S28_LANGUAGE_FIELD, s28Column, s28FieldNames, s28Distributed, matchRow, buildS28Values, uncountedOnForm, fillS28Pdf } from './s28Pdf.mjs';
+import { S28_LANGUAGE_FIELD, s28Column, s28YearText, s28FieldNames, s28Distributed, matchRow, buildS28Values, fillS28Pdf } from './s28Pdf.mjs';
 
 const map = JSON.parse(readFileSync(new URL('./s28FormMap.json', import.meta.url), 'utf8'));
 const template = readFileSync(new URL('../../public/forms/S-28_CH.pdf', import.meta.url));
 const publication = (id, code, itemNumber, name = code) => ({ id, code, itemNumber, name });
 
 test('s28Column places a month in the half-year block', () => {
-  assert.deepEqual(s28Column('2026-09'), { col: 0, firstMonthOfHalf: true, year: 2026 });
-  assert.deepEqual(s28Column('2026-11'), { col: 2, firstMonthOfHalf: false, year: 2026 });
-  assert.deepEqual(s28Column('2026-12'), { col: 3, firstMonthOfHalf: false, year: 2026 });
+  assert.deepEqual(s28Column('2026-09'), { col: 0, firstMonthOfHalf: true });
+  assert.deepEqual(s28Column('2026-11'), { col: 2, firstMonthOfHalf: false });
+  assert.deepEqual(s28Column('2026-12'), { col: 3, firstMonthOfHalf: false });
   // 1月/2月 belong to the block that started the previous September.
-  assert.deepEqual(s28Column('2027-01'), { col: 4, firstMonthOfHalf: false, year: 2026 });
-  assert.deepEqual(s28Column('2027-03'), { col: 0, firstMonthOfHalf: true, year: 2027 });
-  assert.deepEqual(s28Column('2027-08'), { col: 5, firstMonthOfHalf: false, year: 2027 });
+  assert.deepEqual(s28Column('2027-01'), { col: 4, firstMonthOfHalf: false });
+  assert.deepEqual(s28Column('2027-03'), { col: 0, firstMonthOfHalf: true });
+  assert.deepEqual(s28Column('2027-08'), { col: 5, firstMonthOfHalf: false });
   assert.throws(() => s28Column('2026-13'));
+});
+
+test('s28YearText prints the count month itself, not the block year', () => {
+  assert.equal(s28YearText('2026-11'), '2026年11月');
+  // The column belongs to the 2026/09 block, but the box says the count's own month.
+  assert.equal(s28YearText('2027-01'), '2027年1月');
+  assert.equal(s28YearText('2026-09'), '2026年9月');
+  assert.throws(() => s28YearText('2026-13'));
 });
 
 test('s28FieldNames follows the form numbering', () => {
@@ -57,12 +65,14 @@ test('matchRow uses the 編號 first and the code second', () => {
   assert.equal(matchRow({ code: 'T-rlg', itemNumber: null, name: '傳單' }, map), null);
 });
 
-test('buildS28Values fills a counted row, leaves an uncounted one blank and reports the rest', () => {
+test('buildS28Values fills a counted row, an uncounted one as 0, and a missing one blank', () => {
   const publications = [
     publication(1, 'nwt', '5140', '新世界譯本'),
     publication(2, 'lff', '5445', '美好生命'),
     publication(3, 'wcg', null, '鼓起勇氣與上帝同行'),
     publication(4, 'other-magazine', null, '所有其他公眾版雜誌'),
+    // In the catalogue, but no line in this count at all.
+    publication(5, 'be', '5414', '課本'),
   ];
   const { values, skipped, unmatchedRows } = buildS28Values({
     month: '2026-11',
@@ -80,20 +90,30 @@ test('buildS28Values fills a counted row, leaves an uncounted one blank and repo
   assert.equal(values['908_1_S28Value'], '20');
   assert.equal(values['909_1_S28Value'], '19');
   assert.equal(values['910_1_S28Calc'], '1');
-  // Uncounted: nothing at all in that row, not even a 0 in 收.
-  assert.equal(values['908_2_S28Value'], undefined);
-  assert.equal(values['906_2_S28Value'], undefined);
+  // Uncounted is out of stock: 原有 carried over, 收 and 現有 0, 發 = 4 + 0 - 0.
+  const uncounted = s28FieldNames(matchRow(publications[1], map), 2);
+  assert.equal(values[uncounted.prevOnHand], '4');
+  assert.equal(values[uncounted.received], '0');
+  assert.equal(values[uncounted.onHand], '0');
+  assert.equal(values[uncounted.calc], '4');
   // 所有其他公眾版雜誌.
   assert.equal(values['908_97_S28Value'], '0');
   assert.equal(values['909_97_S28Value'], '0');
   assert.equal(values['910_97_S28Calc'], '0');
-  assert.equal(values['900_1_Text'], '2026');
-  assert.equal(values['900_2_Text'], '2026');
+  // The 年和月 boxes carry the count's own month.
+  assert.equal(values['900_1_Text'], '2026年11月');
+  assert.equal(values['900_2_Text'], '2026年11月');
   assert.equal(values[S28_LANGUAGE_FIELD], undefined, 'the language field is never touched');
+  // No line at all: the row stays blank, exactly like the paper form.
+  const blank = s28FieldNames(matchRow(publications[4], map), 2);
+  assert.equal(values[blank.received], undefined);
+  assert.equal(values[blank.prevOnHand], undefined);
+  assert.equal(values[blank.onHand], undefined);
+  assert.equal(values[blank.calc], undefined);
   assert.deepEqual(skipped, [{ code: 'wcg', name: '鼓起勇氣與上帝同行', reason: 'no-form-row', counted: true }]);
   assert.ok(!unmatchedRows.includes(1));
   assert.ok(!unmatchedRows.includes(97));
-  assert.ok(unmatchedRows.includes(2), 'an uncounted row was still claimed by its line');
+  assert.ok(unmatchedRows.includes(matchRow(publications[4], map)), 'a publication with no line leaves its row unmatched');
 });
 
 test('buildS28Values refuses a row claimed by two publications', () => {
@@ -110,42 +130,6 @@ test('buildS28Values refuses a row claimed by two publications', () => {
   assert.equal(values['901_1_S28Value'], undefined);
   assert.equal(values['902_1_S28Value'], undefined);
   assert.deepEqual(skipped.map((entry) => entry.reason), ['ambiguous-row', 'ambiguous-row']);
-});
-
-test('uncountedOnForm lists only the uncounted lines the form really leaves blank', () => {
-  const publications = [
-    publication(1, 'nwt', '5140', '新世界譯本'),
-    publication(2, 'lff', '5445', '美好生命'),
-    publication(3, 'wcg', null, '鼓起勇氣與上帝同行'),
-    publication(4, 'other-magazine', null, '所有其他公眾版雜誌'),
-  ];
-  const lines = [
-    { publicationId: '1', opening: 0, received: 20, onHand: 19 }, // counted
-    { publicationId: '2', opening: 4, received: 0, onHand: null }, // uncounted, has a row
-    { publicationId: '3', opening: 0, received: 3, onHand: null }, // no form row
-    { publicationId: '4', opening: 1, received: 0, onHand: null }, // uncounted, 所有其他公眾版雜誌
-  ];
-  assert.deepEqual(uncountedOnForm({ lines, publications, map }), [
-    { code: 'lff', name: '美好生命' },
-    { code: 'other-magazine', name: '所有其他公眾版雜誌' },
-  ]);
-  // Nothing to warn about once every on-form line carries a count.
-  const counted = lines.map((line) => ({ ...line, onHand: line.onHand ?? 0 }));
-  assert.deepEqual(uncountedOnForm({ lines: counted, publications, map }), []);
-});
-
-test('uncountedOnForm ignores a form row two publications claim', () => {
-  const publications = [publication(1, 'nwt', '5140', 'A'), publication(2, 'nwt', '5140', 'B')];
-  const lines = [
-    { publicationId: '1', opening: 0, received: 1, onHand: null },
-    { publicationId: '2', opening: 0, received: 2, onHand: 2 },
-  ];
-  // buildS28Values skips the whole row, so counting it could not fill it either.
-  assert.deepEqual(uncountedOnForm({ lines, publications, map }), []);
-  assert.deepEqual(
-    buildS28Values({ month: '2026-09', lines, publications, map }).skipped.map((entry) => entry.reason),
-    ['ambiguous-row', 'ambiguous-row'],
-  );
 });
 
 test('the 發 value mirrors the form script, which drops 原有 from row 93', () => {
@@ -171,13 +155,19 @@ test('fillS28Pdf writes the values into the real form and keeps it fillable', as
   assert.deepEqual(bytes.missingFields, []);
   const filled = await pdfLib.PDFDocument.load(bytes);
   const text = (name) => filled.getForm().getTextField(name).getText();
-  assert.equal(text('900_1_Text'), '2026');
-  assert.equal(text('900_2_Text'), '2026');
+  assert.equal(text('900_1_Text'), '2026年11月');
+  assert.equal(text('900_2_Text'), '2026年11月');
   assert.equal(text('906_1_S28Value'), '0');
   assert.equal(text('908_1_S28Value'), '20');
   assert.equal(text('909_1_S28Value'), '19');
   assert.equal(text('910_1_S28Calc'), '1');
   assert.equal(text(S28_LANGUAGE_FIELD), '繁體中文');
+  // The header keeps an appearance of its own: pdf-lib cannot draw 年月 with a
+  // WinAnsi font, so the value alone would show an empty box.
+  for (const name of ['900_1_Text', '900_2_Text']) {
+    const widget = filled.getForm().getTextField(name).acroField.getWidgets()[0];
+    assert.ok(widget.getAppearances()?.normal, `${name} has no appearance stream`);
+  }
   assert.equal(filled.getPageCount(), 2);
   // Not flattened: the fields are still there, read-only calc ones included.
   assert.ok(filled.getForm().getFields().length > 1000);
