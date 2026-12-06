@@ -5,8 +5,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchPublications } from '../../lib/literature.mjs';
 import { localizedName } from '../../lib/publicForm.mjs';
 import { countSection, distributed, expected, groupCountLines, hubReportRows, s28Rows } from '../../lib/literatureInventory.mjs';
+import { buildS28Values, fillS28Pdf } from '../../lib/s28Pdf.mjs';
+import s28Map from '../../lib/s28FormMap.json';
 import PubThumb, { Sheet } from './PubThumb';
-import { printNodes } from '../../lib/printPdf';
+import { printNodes, triggerDownload } from '../../lib/printPdf';
 
 const json = (method, body) => ({
   method,
@@ -27,6 +29,7 @@ export default function CountSheet({ id, items, request, onBack }) {
   const [checked, setChecked] = useState({});
   const [saving, setSaving] = useState({});
   const [printing, setPrinting] = useState(false);
+  const [s28Busy, setS28Busy] = useState(false);
   const printAreaRef = useRef(null);
   const timers = useRef({});
   const pending = useRef({});
@@ -211,6 +214,36 @@ export default function CountSheet({ id, items, request, onBack }) {
     );
   }
 
+  // The 正式表格 entry point: fill the official S-28 form in the browser. pdf-lib
+  // writes the values into the shipped template; nothing is uploaded anywhere.
+  async function downloadS28Form() {
+    if (s28Busy) return;
+    setS28Busy(true);
+    try {
+      await flush();
+      const [PDFLib, response] = await Promise.all([import('pdf-lib'), fetch('/forms/S-28_CH.pdf')]);
+      if (!response.ok) throw new Error('無法下載 S-28 表格');
+      const bytes = await fillS28Pdf({
+        templateBytes: await response.arrayBuffer(),
+        month: count.month,
+        lines,
+        publications: items,
+        map: s28Map,
+        PDFLib,
+      });
+      triggerDownload(new Blob([bytes], { type: 'application/pdf' }), `S-28_${count.month}.pdf`);
+      const missing = buildS28Values({ month: count.month, lines, publications: items, map: s28Map })
+        .skipped.filter((entry) => entry.counted);
+      if (missing.length) {
+        setError(`表格未列出：${missing.map((entry) => `${entry.code} ${entry.name}`).join('、')}`);
+      }
+    } catch (err) {
+      setError(err.message || '產生 S-28 表格失敗');
+    } finally {
+      setS28Busy(false);
+    }
+  }
+
   function renderRow(line) {
     const amount = distributed(line);
     return (
@@ -269,14 +302,18 @@ export default function CountSheet({ id, items, request, onBack }) {
           <span className="page-bar__meta">已清點 {counted}/{lines.length}</span>
         </div>
         {!done && <div className="page-bar__actions"><Menu items={[
-          { label: 'S-28 表', onSelect: () => setReport('s28') },
+          { label: 'S-28 表', onSelect: downloadS28Form },
+          { label: 'S-28 預覽（網頁）', onSelect: () => setReport('s28') },
           { label: 'JW Hub 填寫清單', onSelect: () => setReport('hub') },
           { label: '加入品項', onSelect: () => { setAddQuery(''); setAdding(true); } },
         ]} /></div>}
       </div>
       {done && <div className="lit-count-complete">
         <div className="lit-count-reports">
-          <button className="btn" onClick={() => setReport('s28')}>S-28 表</button>
+          <button className="btn" disabled={s28Busy} onClick={downloadS28Form}>
+            {s28Busy ? '準備中…' : 'S-28 表'}
+          </button>
+          <button className="btn" onClick={() => setReport('s28')}>S-28 預覽（網頁）</button>
           <button className="btn" onClick={() => setReport('hub')}>JW Hub 填寫清單</button>
           <button className="btn" onClick={reopen}>繼續編輯</button>
         </div>
