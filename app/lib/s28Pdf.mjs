@@ -80,6 +80,32 @@ export function s28Distributed({ row, col, opening, received, onHand }) {
 }
 
 /**
+ * The lines with no count yet that the official form would actually leave blank, so
+ * the caller can warn before generating it. Claiming mirrors `buildS28Values`: a line
+ * with no form row prints nowhere, and a row claimed by two publications is skipped
+ * whole, so counting one of them still would not fill it — neither is reported.
+ */
+export function uncountedOnForm({ lines = [], publications = [], map }) {
+  const byId = new Map(publications.map((publication) => [String(publication.id), publication]));
+  const claimed = new Map();
+  for (const line of lines) {
+    const publication = line.publication ?? byId.get(String(line.publicationId));
+    if (!publication) continue;
+    const row = matchRow(publication, map);
+    if (row === null) continue;
+    claimed.set(row, [...(claimed.get(row) ?? []), { line, publication }]);
+  }
+  const uncounted = [];
+  for (const entries of claimed.values()) {
+    if (entries.length !== 1) continue;
+    const { line, publication } = entries[0];
+    if (line.onHand !== null && line.onHand !== undefined) continue;
+    uncounted.push({ code: publication.code ?? '', name: publication.name ?? '' });
+  }
+  return uncounted;
+}
+
+/**
  * Every field value to write for one count.
  * `lines` is the API shape ({ publicationId, opening, received, onHand }); a nested
  * `publication` is used when present, otherwise it is looked up in `publications`.
