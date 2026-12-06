@@ -34,7 +34,7 @@ function WhoSlot({ slotId, catKey, ctxLabel, defaultName, getAssign, openSheet, 
   if (ghost) {
     return (
       <span className="who who--ghost">
-        <span className="who__ghost-name">{ghost}</span>
+        <span className="who__ghost-name" onClick={() => openSheet(slotId, catKey, ctxLabel, '', slotOpts)}>{ghost}</span>
         <button className="who__ghost-btn" title="接受" onClick={() => onAccept?.(slotId, ghost)}>✓</button>
         <button className="who__ghost-btn who__ghost-btn--clear" title="清除" onClick={() => onClear?.(slotId)}>✕</button>
       </span>
@@ -170,7 +170,7 @@ function Assignees({ part, wId, ctx, sectionName, editMode, getAssign, openSheet
           aria-label={`為「${part.title}」加入${helperLabel}欄位`}
           onClick={addHelper}
         >
-          ＋ {helperLabel}
+          <Icon name="plus" /> {helperLabel}
         </button>
       )}
     </>
@@ -210,7 +210,7 @@ function PartRow({ wId, ctx, sectionName, part, editMode, isOpen, onOpen, getAss
   );
 }
 
-function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, onChange, onDuration, onRequestDelete, onClose }) {
+function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, helperState, onToggleHelper, onChange, onDuration, onRequestDelete, onClose }) {
   const titleRef = useRef(null);
   useFineFocus(titleRef);
   const minutes = parseDuration(part.dur) ?? 1;
@@ -257,6 +257,14 @@ function PartInlineEditor({ part, sectionName, baseEnd, currentEnd, onChange, on
             onChange={(e) => onChange({ time: e.target.value })}
           />
         </label>
+        {helperState && (
+          <div className="mw-field">
+            <span className="mw-field__label">{helperState.label}</span>
+            <button type="button" className={`btn btn--sm mw-helper-btn${helperState.on ? ' btn--danger' : ''}`} onClick={onToggleHelper}>
+              {helperState.on ? `移除${helperState.label}欄位` : `加入${helperState.label}欄位`}
+            </button>
+          </div>
+        )}
         {sectionName === 'ministry' && (
           <label className="mw-field mw-field--wide">
             <span className="mw-field__label">情境</span>
@@ -701,6 +709,10 @@ export default function MidweekWeek({ week, editMode, getAssign, openSheet, upda
           />,
         );
         if (isOpen) {
+          const isPairRole = Boolean(part.roleLabel?.includes('/'));
+          const canTakeSecond = isPairRole || (sectionName === 'ministry' && part.cat === 'ministry');
+          const on = isPairRole && !part.hideHelper;
+          const helperLabel = sectionName === 'ministry' ? '助手' : (part.roleLabel?.split('/')[1] ?? '助手');
           out.push(
             <PartInlineEditor
               key={`editor:${part.id}`}
@@ -708,6 +720,8 @@ export default function MidweekWeek({ week, editMode, getAssign, openSheet, upda
               sectionName={sectionName}
               baseEnd={openEditor.baseEnd}
               currentEnd={shownWeek.closingTime}
+              helperState={canTakeSecond ? { on, label: helperLabel } : null}
+              onToggleHelper={() => toggleHelperSlot(part, sectionName, !on)}
               onChange={(patch) => updateDraftPart(sectionName, part.id, patch)}
               onDuration={(minutes) => stepDuration(sectionName, part, minutes)}
               onRequestDelete={() => requestDelete(part)}
