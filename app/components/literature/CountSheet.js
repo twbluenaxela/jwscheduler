@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { matchPublications } from '../../lib/literature.mjs';
 import { localizedName } from '../../lib/publicForm.mjs';
 import { countSection, distributed, expected, groupCountLines, hubReportRows, s28Rows } from '../../lib/literatureInventory.mjs';
-import { buildS28Values, fillS28Pdf, uncountedOnForm } from '../../lib/s28Pdf.mjs';
+import { fillS28Pdf, uncountedOnForm } from '../../lib/s28Pdf.mjs';
 import s28Map from '../../lib/s28FormMap.json';
 import PubThumb, { Sheet } from './PubThumb';
 import { printNodes, triggerDownload } from '../../lib/printPdf';
@@ -237,11 +237,6 @@ export default function CountSheet({ id, items, request, onBack }) {
         PDFLib,
       });
       triggerDownload(new Blob([bytes], { type: 'application/pdf' }), `S-28_${count.month}.pdf`);
-      const missing = buildS28Values({ month: count.month, lines, publications: items, map: s28Map })
-        .skipped.filter((entry) => entry.counted);
-      if (missing.length) {
-        setError(`表格未列出：${missing.map((entry) => `${entry.code} ${entry.name}`).join('、')}`);
-      }
     } catch (err) {
       setError(err.message || '產生 S-28 表格失敗');
     } finally {
