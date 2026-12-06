@@ -13,14 +13,28 @@ function verifySignature(rawBody, signature) {
 }
 
 async function replyMessage(replyToken, text) {
-  await fetch('https://api.line.me/v2/bot/message/reply', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ replyToken, messages: [{ type: 'text', text }] }),
-  });
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token) {
+    console.error('[line-webhook] LINE_CHANNEL_ACCESS_TOKEN is not set');
+    return;
+  }
+
+  // Never throws: the webhook must still answer 200 so LINE does not retry.
+  try {
+    const res = await fetch('https://api.line.me/v2/bot/message/reply', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ replyToken, messages: [{ type: 'text', text }] }),
+    });
+    if (!res.ok) {
+      console.error('[line-webhook] reply failed', res.status, await res.text().catch(() => ''));
+    }
+  } catch (err) {
+    console.error('[line-webhook] reply error', err);
+  }
 }
 
 // ── Router ────────────────────────────────────────────────────────────────────
