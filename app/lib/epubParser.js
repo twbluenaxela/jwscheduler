@@ -1,6 +1,40 @@
 import JSZip from 'jszip';
 import { resolveSequenceYears, toIsoDate } from './cnDate.mjs';
 
+// ── Shared line patterns ─────────────────────────────────────────────────────
+
+// Every rule below matches TEXT, not markup. The workbooks put the same content
+// in different elements depending on the issue (a song is an <h3 class="dc-icon--music">
+// in the 2026 issues and a plain <p> from 2027 on; a duration is a <p> under the
+// part heading, or sits on the heading itself), so tag names and class names are
+// only used where the STRUCTURE genuinely matters (a P must prove it is a part).
+const SONG_RE = /唱詩\s*第\s*(\d+)\s*首/;
+const DUR_RE = /[（(]\s*([\d０-９]+)\s*分鐘\s*[）)]/;
+const PART_NUM_RE = /^\s*(\d+)\s*[．.。]\s*(.+)/;
+const DATE_RE = /(\d+)月\s*(\d+)/;
+const DATE_RANGE_RE = /[－\-–—~～日]/;
+const READING_RE = /[一-鿿]{1,8}\s*\d+(\s*[－\-–—]\s*\d+)?\s*章/;
+const SECTION_NAMES = ['上帝話語的寶藏', '用心準備傳道工作', '基督徒的生活'];
+const SECTION_KEYS = {
+  '上帝話語的寶藏': 'treasures',
+  '用心準備傳道工作': 'ministry',
+  '基督徒的生活': 'living',
+};
+
+const isHeadingTag = (tag) => tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4';
+
+// （N分鐘）/ (N分鐘) / （N 分鐘), half-width or full-width digits.
+const fullWidthDigits = (s) => String(s).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+
+function durationOf(text) {
+  const m = String(text ?? '').match(DUR_RE);
+  return m ? parseInt(fullWidthDigits(m[1]), 10) : null;
+}
+
+// The same duration form, stripped from the START of a description line
+// ("（4分鐘）示範……" → "示範……"), so the role/scenario rules see only prose.
+const LEADING_DUR_RE = new RegExp(`^${DUR_RE.source}\\s*`);
+
 // ── DOM text extraction ──────────────────────────────────────────────────────
 
 function extractItems(doc) {
@@ -15,18 +49,14 @@ function extractItems(doc) {
     const tag = el.tagName?.toUpperCase() ?? '';
     if (tag === 'ASIDE' || tag === 'FOOTER') return;
 
-    if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
+    // Headings and paragraphs are just "lines" of text; what they mean is decided
+    // by their content in buildWeekFromItems. Songs are the one exception: a song
+    // line may also carry a duration ("唱詩第122首和禱告 | 開場白（1分鐘）") or live
+    // inside a 結語 heading, so it is tagged here and never treated as a part.
+    if (isHeadingTag(tag) || tag === 'P') {
       const text = textContent(el);
-      if (text) items.push({ tag, text, cls: el.getAttribute('class') ?? '' });
-      return; // don't recurse into headings
-    }
-
-    if (tag === 'P') {
-      const text = textContent(el);
-      if (text.match(/[（(]\d+分鐘[）)]/)) {
-        items.push({ tag: 'DUR', text, cls: el.getAttribute('class') ?? '' });
-      }
-      return;
+      if (text) items.push({ tag: SONG_RE.test(text) ? 'SONG' : tag, text });
+      return; // don't recurse into a line
     }
 
     for (const child of el.children) walk(child);
@@ -59,7 +89,7 @@ function catFromTitle(title) {
 //   otherwise (初次交談/再次交談/教導人成為門徒…) → 學生/助手
 // The admin can still override per part with the edit-mode ＋/− toggle.
 export function ministryRoleLabel(title, durText) {
-  const desc = String(durText ?? '').replace(/^[（(]\d+分鐘[）)]\s*/, '');
+  const desc = String(durText ?? '').replace(LEADING_DUR_RE, '');
   if (/^示範/.test(desc)) return '學生/助手';
   if (/^演講/.test(desc) || String(title ?? '').includes('演講')) return '學生';
   if (desc.includes('節目包括討論')) return undefined;
@@ -68,7 +98,7 @@ export function ministryRoleLabel(title, durText) {
 
 function ministryScenario(durText) {
   return String(durText ?? '')
-    .replace(/^[（(]\d+分鐘[）)]\s*/, '')
+    .replace(LEADING_DUR_RE, '')
     .trim();
 }
 
@@ -77,91 +107,135 @@ function ministryScenario(durText) {
 function buildWeekFromItems(items) {
   let section = null;
   let pendingPart = null;
-  let musicCount = 0;
-  let openSong = '', midSong = '', closeSong = '';
+  const songs = [];
   const treasures = [], ministry = [], living = [];
   let date = '', dateLabel = '', reading = '';
 
-  for (const item of items) {
-    const { tag, text, cls } = item;
+  const sectionOf = (text) => SECTION_NAMES.find((n) => text.includes(n)) ?? null;
 
-    if (tag === 'H1') {
-      dateLabel = text; // e.g. "9月7-13日" — preserved for week picker
-      const m = text.match(/(\d+)月\s*(\d+)/);
-      if (m) date = `${m[1]}月 ${m[2]}日`;
-      continue;
-    }
+  // ── Week date label ──
+  // The first line of a week page that carries a month/day range ("9月7-13日",
+  // "2026年12月28日～2027年1月3日"). Today this is the <h1>; matching the text
+  // instead means it survives a change of tag. Stop at the first section so no
+  // body line (a scripture citation in a table page, say) can win.
+  const firstSectionIdx = items.findIndex((l) => sectionOf(l.text) !== null);
+  const headItems = firstSectionIdx < 0 ? items : items.slice(0, firstSectionIdx);
+  const dateLine = headItems.find((l) => DATE_RE.test(l.text) && DATE_RANGE_RE.test(l.text))
+    ?? headItems.find((l) => DATE_RE.test(l.text));
+  if (dateLine) {
+    dateLabel = dateLine.text; // e.g. "9月7-13日" — preserved for week picker
+    const m = dateLine.text.match(DATE_RE);
+    if (m) date = `${m[1]}月 ${m[2]}日`;
+  }
 
-    if (tag === 'H2') {
-      if (text.includes('上帝話語的寶藏')) { section = 'treasures'; pendingPart = null; }
-      else if (text.includes('用心準備傳道工作')) { section = 'ministry'; pendingPart = null; }
-      else if (text.includes('基督徒的生活')) { section = 'living'; pendingPart = null; }
-      else if (!section) reading = text; // first H2 in header = reading
-      continue;
-    }
+  // ── Reading ──
+  // "耶利米書31章" / "以賽亞書58－59章" before the first section. Falls back to
+  // the old rule (first non-section heading of the header) if nothing matches.
+  const readingLine = headItems.find((l) => READING_RE.test(l.text));
+  reading = readingLine?.text ?? headItems.find((l) => l.tag === 'H2')?.text ?? '';
 
-    if (tag === 'H3') {
-      // Song header
-      if (cls.includes('dc-icon--music')) {
-        const m = text.match(/第\s*(\d+)\s*首/);
-        const num = m?.[1] ?? '';
-        musicCount++;
-        if (musicCount === 1) openSong = num;
-        else midSong = num;
-        pendingPart = null;
-        continue;
-      }
+  function pushPart(p, dur, descText) {
+    const title = p.title;
+    const base = {
+      partNum: p.partNum,
+      title,
+      dur,
+      durMins: dur,
+      ...(p.section === 'ministry' ? { scenario: ministryScenario(descText) } : {}),
+    };
 
-      // Closing 結語 (contains closing song)
-      if (text.includes('結語')) {
-        const m = text.match(/第\s*(\d+)\s*首/);
-        if (m) closeSong = m[1];
-        pendingPart = null;
-        continue;
-      }
-
-      // Numbered part
-      const m = text.match(/^(\d+)[．.]\s*(.*)/);
-      if (m && section) {
-        pendingPart = { partNum: parseInt(m[1]), title: m[2].trim(), section };
-      }
-      continue;
-    }
-
-    if (tag === 'DUR' && pendingPart) {
-      const durM = text.match(/[（(](\d+)分鐘[）)]/);
-      if (durM) {
-        const dur = parseInt(durM[1]);
-        const title = pendingPart.title;
-
-        const base = {
-          partNum: pendingPart.partNum,
-          title,
-          dur,
-          durMins: dur,
-          ...(pendingPart.section === 'ministry' ? { scenario: ministryScenario(text) } : {}),
-        };
-
-        if (pendingPart.section === 'treasures') {
-          const c = catFromTitle(title) ?? 'treasures';
-          treasures.push({ ...base, cat: c, roleLabel: c === 'reading' ? '學生' : undefined });
-        } else if (pendingPart.section === 'ministry') {
-          ministry.push({ ...base, cat: 'ministry', roleLabel: ministryRoleLabel(title, text) });
-        } else {
-          const c = catFromTitle(title) ?? 'living';
-          // For CBS, extract the book/chapter reference after the duration
-          const cbsRef = c === 'cbs'
-            ? text.replace(/^[（(]\d+分鐘[）)]\s*/, '').trim() || undefined
-            : undefined;
-          living.push({ ...base, cat: c, roleLabel: c === 'cbs' ? '主持/朗讀' : undefined, ...(cbsRef ? { cbsRef } : {}) });
-        }
-      }
-      pendingPart = null;
+    if (p.section === 'treasures') {
+      const c = catFromTitle(title) ?? 'treasures';
+      treasures.push({ ...base, cat: c, roleLabel: c === 'reading' ? '學生' : undefined });
+    } else if (p.section === 'ministry') {
+      ministry.push({ ...base, cat: 'ministry', roleLabel: ministryRoleLabel(title, descText) });
+    } else {
+      const c = catFromTitle(title) ?? 'living';
+      // For CBS, extract the book/chapter reference after the duration
+      const cbsRef = c === 'cbs'
+        ? descText.replace(DUR_RE, '').replace(LEADING_DUR_RE, '').trim() || undefined
+        : undefined;
+      living.push({ ...base, cat: c, roleLabel: c === 'cbs' ? '主持/朗讀' : undefined, ...(cbsRef ? { cbsRef } : {}) });
     }
   }
 
+  for (let i = 0; i < items.length; i++) {
+    const { tag, text } = items[i];
+    if (!text) continue;
+
+    // A song line, wherever the issue put it. Order carries the meaning, so just
+    // collect the numbers; a song is never a part.
+    if (tag === 'SONG') {
+      const num = text.match(SONG_RE)?.[1];
+      if (num) songs.push(num);
+      pendingPart = null;
+      continue;
+    }
+
+    // Section switch — by text. A paragraph only counts when it IS the section
+    // name (the real workbooks always use a heading); body prose that merely
+    // mentions 基督徒的生活 must not move the cursor.
+    const secName = sectionOf(text);
+    if (secName && (isHeadingTag(tag) || text === secName)) {
+      section = SECTION_KEYS[secName];
+      pendingPart = null;
+      continue;
+    }
+
+    // 結語 is a fixed row, never a part.
+    if (text.includes('結語')) {
+      pendingPart = null;
+      continue;
+    }
+
+    // Numbered part. A heading is trusted; a paragraph has to prove itself:
+    // short, no duration of its own, and a duration line right after it.
+    const partM = text.match(PART_NUM_RE);
+    if (partM && section && isPartLine(items, i, tag)) {
+      const inlineDur = durationOf(text);
+      const title = partM[2].replace(DUR_RE, '').trim();
+      if (inlineDur !== null) {
+        // Duration on the part heading itself — nothing to wait for.
+        pushPart({ partNum: parseInt(partM[1], 10), title, section }, inlineDur, text);
+        pendingPart = null;
+      } else {
+        pendingPart = { partNum: parseInt(partM[1], 10), title, section };
+      }
+      continue;
+    }
+
+    // Duration line for the part just seen (today's shape: the <p> after the H3).
+    if (pendingPart) {
+      const dur = durationOf(text);
+      if (dur !== null) {
+        pushPart(pendingPart, dur, text);
+        pendingPart = null;
+      }
+    }
+  }
+
+  // Songs are positional: first = opening, second = middle, last = closing.
+  // (A week with only two song lines has no middle song; three is the norm.)
+  const openSong = songs[0] ?? '';
+  const midSong = songs.length >= 3 ? songs[1] : '';
+  const closeSong = songs.length >= 2 ? songs[songs.length - 1] : '';
+
   if (!date || !treasures.length) return null;
   return { date, dateLabel, reading, openSong, midSong, closeSong, treasures, ministry, living };
+}
+
+// Is this numbered line a real part heading? Headings always are; a paragraph
+// must be short, carry no duration itself, and be followed within three lines by
+// a duration line. Keeps ordinary body prose (which can start with "1.") out.
+function isPartLine(items, i, tag) {
+  if (isHeadingTag(tag)) return true;
+  if (tag !== 'P') return false;
+  if (durationOf(items[i].text) !== null) return false;
+  if (items[i].text.length >= 60) return false;
+  for (let j = i + 1; j <= i + 3 && j < items.length; j++) {
+    if (durationOf(items[j].text) !== null) return true;
+  }
+  return false;
 }
 
 // ── Time calculator ──────────────────────────────────────────────────────────
