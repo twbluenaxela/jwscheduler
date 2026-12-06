@@ -377,6 +377,9 @@ html, body {
 .who--pair { display: inline-flex; gap: 5px; align-items: center; }
 .who--pair .who { padding: 4px 9px; }
 .who-sep { color: var(--ink-2); font-weight: 700; }
+/* ⚠ a 學生/助手 pair that has served together inside the repeat window. A hint,
+   not a control: small, amber, and never allowed to wrap the row. */
+.pair-repeat-flag { margin-left: 3px; font-size: 13px; line-height: 1; color: #b58a08; white-space: nowrap; cursor: help; }
 
 .band { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 8px 26px; color: #fff; }
 .band__title { font-size: 16px; font-weight: 800; letter-spacing: .03em; }
@@ -3449,7 +3452,8 @@ body.editing :is(.print-stage, .mw-pdf-captures) .row { padding: 3px 22px; }
 :is(.print-stage, .mw-pdf-captures) .mw-snack,
 :is(.print-stage, .mw-pdf-captures) .who--ghost-add,
 :is(.print-stage, .mw-pdf-captures) .mw-band-end,
-:is(.print-stage, .mw-pdf-captures) .mw-delconfirm { display: none !important; }
+:is(.print-stage, .mw-pdf-captures) .mw-delconfirm,
+:is(.print-stage, .mw-pdf-captures) .pair-repeat-flag { display: none !important; }
 
 /* An opened row is an edit-mode affordance, not part of the schedule. */
 :is(.print-stage, .mw-pdf-captures) .row--open,

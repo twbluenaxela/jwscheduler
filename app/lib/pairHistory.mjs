@@ -115,8 +115,9 @@ export function partnersWithin(index, name, ref, windowDays = PAIR_REPEAT_WINDOW
 // pull out both halves of every pair-capable part that has BOTH slots filled.
 // `cats` limits which part categories count (傳道示範 demos by default - the
 // 研經班 主持/朗讀 pools are far smaller, so pair repeats there are unavoidable
-// and warning about them would be noise).
-export function collectMidweekPairs(midweekWeeks, assignments, cats = ['ministry']) {
+// and warning about them would be noise). A `hideHelper` part offers only its
+// primary slot, so it is never a pairing.
+function pairEntries(midweekWeeks, assignments, cats = ['ministry']) {
   const allow = new Set(cats);
   const out = [];
   const ref = new Date();
@@ -126,12 +127,59 @@ export function collectMidweekPairs(midweekWeeks, assignments, cats = ['ministry
     const parts = [...(w.treasures ?? []), ...(w.ministry ?? []), ...(w.living ?? []), ...(w.parts ?? [])];
     for (const part of parts) {
       if (!allow.has(part.cat)) continue;
+      if (part.hideHelper) continue;
       if (!String(part.roleLabel ?? '').includes('/')) continue;
-      const a = assignments?.[`mw${w.id}_${part.id}_0`];
-      const b = assignments?.[`mw${w.id}_${part.id}_1`];
-      if (a && b) out.push({ a, b, date });
+      const slotId0 = buildMidweekSlotId(w.id, part.id, 0);
+      const slotId1 = buildMidweekSlotId(w.id, part.id, 1);
+      const a = assignments?.[slotId0];
+      const b = assignments?.[slotId1];
+      if (a && b) out.push({ slotId0, slotId1, weekId: w.id, partKey: part.id, date, a, b });
     }
   }
+  return out;
+}
+
+// The pairings the app is showing, as { a, b, date } - what buildPairIndex eats.
+export function collectMidweekPairs(midweekWeeks, assignments, cats = ['ministry']) {
+  return pairEntries(midweekWeeks, assignments, cats).map(({ a, b, date }) => ({ a, b, date }));
+}
+
+// Every filled pairing whose same two people have ALSO been paired on another
+// day inside the window - the persistent ⚠ the card shows once both halves are
+// filled (the candidate sheet only warns while a slot is being picked, so
+// nothing flagged the pair after the first half had been changed).
+// Same-date pairings are ignored (that is the booking being looked at, the same
+// rule recentPairing/pairingSummary follow), and `future` says the nearest other
+// pairing is still ahead. Sorted by date ascending.
+// Returns [{ slotId0, slotId1, weekId, partKey, date, a, b, nearestDays, future, count }].
+export function findRepeatPairs(midweekWeeks, assignments, cats = ['ministry'], windowDays = PAIR_REPEAT_WINDOW_DAYS) {
+  const groups = new Map();
+  for (const entry of pairEntries(midweekWeeks, assignments, cats)) {
+    if (entry.a === entry.b) continue;
+    const key = pairKey(entry.a, entry.b);
+    const list = groups.get(key) ?? [];
+    list.push(entry);
+    groups.set(key, list);
+  }
+  const win = windowDays * 86400000;
+  const out = [];
+  for (const list of groups.values()) {
+    for (const entry of list) {
+      const others = list.filter((other) => other !== entry && +other.date !== +entry.date);
+      if (!others.length) continue;
+      const nearest = others.reduce((best, other) => (
+        best === null || Math.abs(+other.date - +entry.date) < Math.abs(+best.date - +entry.date) ? other : best
+      ), null);
+      const diff = +nearest.date - +entry.date;
+      if (Math.abs(diff) > win) continue;
+      out.push({
+        slotId0: entry.slotId0, slotId1: entry.slotId1, weekId: entry.weekId, partKey: entry.partKey,
+        date: entry.date, a: entry.a, b: entry.b,
+        nearestDays: Math.floor(Math.abs(diff) / 86400000), future: diff > 0, count: others.length,
+      });
+    }
+  }
+  out.sort((x, y) => +x.date - +y.date);
   return out;
 }
 

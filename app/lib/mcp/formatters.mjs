@@ -17,7 +17,7 @@ const permitted = new Set([
   'deliveredAt', 'shippedAt', 'slipNumber', 'source', 'month', 'opening', 'received', 'onHand', 'distributed', 'counted', 'total',
   'publication', 'person', 'shipment', 'subscriptions', 'requests', 'deliveries', 'lines', 'count', 'groups', 'remainders', 'remainder',
   'subscribed', 'lastReceived', 'issueCode', 'diff', 'delivered', 'deliveredQuantity', 'short', 'rawCode', 'issue', 'lineCount',
-  'totalQuantity', 'data', 'entries', 'literatureNote', 'orderable', 'specialOrder',
+  'totalQuantity', 'data', 'entries', 'literatureNote', 'orderable', 'specialOrder', 'gender',
 ]);
 export function cleanResult(value, key = '') {
   if (value instanceof Date) return date(value);
@@ -71,7 +71,8 @@ export function formatResult(name, summary, data) {
         `｜${CATEGORY_LABELS[p.category] || p.category}${p.itemNumber ? `｜品號 ${p.itemNumber}` : ''}`);
       break;
     case 'find_people':
-      lines = data.map((p) => `${p.name}（${p.group || '未分組'}）${p.groupRole ? `｜${p.groupRole}` : ''}`);
+      lines = data.map((p) => `${p.name}（${p.group || '未分組'}）｜${p.gender || '未知'}｜${p.status || '未知'}` +
+        `${p.groupRole ? `｜${p.groupRole}` : ''}`);
       break;
     case 'get_person_literature': return formatPerson(data).join('\n');
     case 'get_shipment_sorting': return [summary, ...formatSorting(data)].join('\n');

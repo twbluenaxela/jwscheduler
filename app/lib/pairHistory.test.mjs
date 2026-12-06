@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pairKey, buildPairIndex, recentPairing, pairingSummary, partnerPairCounts, partnersWithin,
-  collectMidweekPairs, counterpartName, PAIR_REPEAT_WINDOW_DAYS,
+  collectMidweekPairs, counterpartName, findRepeatPairs, PAIR_REPEAT_WINDOW_DAYS,
 } from './pairHistory.mjs';
 
 const d = (y, m, day) => new Date(y, m - 1, day);
@@ -134,4 +134,66 @@ test('collectMidweekPairs pairs an added demo part', () => {
 test('counterpartName ignores a non-pair added part', () => {
   const weeks = [{ id: 37, date: '6月 3日', living: [{ id: ADDED, title: '報告', cat: 'living', roleLabel: '' }] }];
   assert.equal(counterpartName(`mw37_${ADDED}_0`, weeks, {}), '');
+});
+
+// ── repeat pairings across the schedule ──────────────────────────────────────
+
+const weekOf = (id, isoDate, part = demo('m0')) => ({ id, isoDate, treasures: [], living: [], ministry: [part] });
+
+test('findRepeatPairs flags a repeat inside the window, earliest first, and says which way', () => {
+  const weeks = [weekOf(1, '2026-07-01'), weekOf(2, '2026-07-15')];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
+  const repeats = findRepeatPairs(weeks, assignments);
+  assert.equal(repeats.length, 2);
+  assert.equal(repeats[0].weekId, 1);
+  assert.equal(repeats[0].slotId0, 'mw1_m0_0');
+  assert.equal(repeats[0].slotId1, 'mw1_m0_1');
+  assert.equal(repeats[0].partKey, 'm0');
+  assert.equal(repeats[0].nearestDays, 14);
+  assert.equal(repeats[0].count, 1);
+  assert.equal(repeats[0].future, true, 'the nearest other pairing is still ahead');
+  assert.equal(repeats[1].weekId, 2);
+  assert.equal(repeats[1].future, false, 'and it lies in the past from the later booking');
+});
+
+test('findRepeatPairs ignores a repeat just outside the window', () => {
+  // 2025-01-01 + 181 days = 2025-07-01, one day past PAIR_REPEAT_WINDOW_DAYS.
+  const weeks = [weekOf(1, '2025-01-01'), weekOf(2, '2025-07-01')];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
+  assert.deepEqual(findRepeatPairs(weeks, assignments), []);
+  assert.equal(findRepeatPairs(weeks, assignments, ['ministry'], PAIR_REPEAT_WINDOW_DAYS + 1).length, 2);
+});
+
+test('findRepeatPairs does not care which half holds which name', () => {
+  const weeks = [weekOf(1, '2026-07-01'), weekOf(2, '2026-07-08')];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '乙', mw2_m0_1: '甲' };
+  assert.equal(findRepeatPairs(weeks, assignments).length, 2);
+});
+
+test('findRepeatPairs ignores a same-date pairing and counts only other pairings', () => {
+  const weeks = [weekOf(1, '2026-07-01'), { ...weekOf(1, '2026-07-01'), ministry: [demo('m1')] }];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw1_m1_0: '甲', mw1_m1_1: '乙' };
+  assert.deepEqual(findRepeatPairs(weeks, assignments), []);
+});
+
+test('findRepeatPairs ignores a part whose helper is hidden', () => {
+  const hidden = { id: 'm0', cat: 'ministry', roleLabel: '學生/助手', title: '初次交談', hideHelper: true };
+  const weeks = [weekOf(1, '2026-07-01', hidden), weekOf(2, '2026-07-08', hidden)];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
+  assert.deepEqual(findRepeatPairs(weeks, assignments), []);
+});
+
+test('findRepeatPairs ignores non-ministry parts unless asked for them', () => {
+  const cbs = { id: 'cbs', cat: 'cbs', roleLabel: '主持/朗讀', title: '研經班' };
+  const weeks = [weekOf(1, '2026-07-01', cbs), weekOf(2, '2026-07-08', cbs)];
+  const assignments = { mw1_cbs_0: '甲', mw1_cbs_1: '乙', mw2_cbs_0: '甲', mw2_cbs_1: '乙' };
+  assert.deepEqual(findRepeatPairs(weeks, assignments), []);
+  assert.equal(findRepeatPairs(weeks, assignments, ['ministry', 'cbs']).length, 2);
+});
+
+test('findRepeatPairs ignores single-slot ministry parts', () => {
+  const talk = { id: 'm0', cat: 'ministry', roleLabel: '學生', title: '演講' };
+  const weeks = [weekOf(1, '2026-07-01', talk), weekOf(2, '2026-07-08', talk)];
+  const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
+  assert.deepEqual(findRepeatPairs(weeks, assignments), []);
 });

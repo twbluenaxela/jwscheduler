@@ -68,6 +68,8 @@ test('權限過濾及呼叫時再次檢查', async () => {
   assert.deepEqual(await list({ role: 'VIEWER', canLiterature: true }), ['lit', 'get_my_permissions']);
   assert.ok(!(await list({ role: 'VIEWER', canLiterature: true })).includes('assign_midweek'));
   assert.ok((await list({ role: 'ADMIN' })).includes('assign_midweek'));
+  assert.ok((await list({ role: 'ADMIN' })).includes('check_pairs'));
+  assert.ok(!(await list({ role: 'VIEWER', canLiterature: true })).includes('check_pairs'));
   assert.ok((await list({ role: 'ADMIN' })).includes('get_my_permissions'));
   assert.ok(!(await list({ role: 'ADMIN' })).includes('lit'));
   assert.equal((await dispatch(req('tools/call', { name: 'assign_midweek' }), { user: { role: 'VIEWER' } }, tools)).result.isError, true);
@@ -118,6 +120,69 @@ test('修改指派使用既有寫入與變更紀錄，資格不足需強制', as
   assert.equal(db.__stores.assignments[0].slotId, 'mw42_t0_0');
   assert.equal(db.__stores.changeLogs[0].actorName, '管理員');
 });
+test('重複搭檔檢查標示前後次數，沒有重複時明確說明', async () => {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const [y, m, d] = today.split('-').map(Number);
+  const iso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const laterIso = iso(new Date(y, m - 1, d + 14));
+  const pair = (slotId0, slotId1, a, b) => [{ slotId: slotId0, name: a }, { slotId: slotId1, name: b }];
+  const pairWeek = (id, isoDate, assignments) => ({ id, congregationId: 1, date: isoDate, isoDate,
+    parts: [{ partKey: 'm0', partNum: 5, title: '傳道示範', cat: 'ministry', roleLabel: '學生/助手' }], assignments });
+  let weeks = [pairWeek(1, today, pair('mw1_m0_0', 'mw1_m0_1', '甲', '乙')),
+    pairWeek(2, laterIso, pair('mw2_m0_0', 'mw2_m0_1', '甲', '乙'))];
+  const db = { congregation: { findUnique: async () => ({ people: [], weeks, weekendRows: [] }) } };
+  const call = async (name, args) => (await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name, arguments: args } }, { db, congregationId: 1, user: { role: 'ADMIN' } }, scheduleTools)).result;
+
+  const repeated = await call('check_pairs', { weeks: 8 });
+  const lines = repeated.content[0].text.split('\n');
+  assert.match(lines[0], /5 傳道示範：甲 \+ 乙 ⚠ 14 天後搭檔過（共 1 次）/);
+  assert.match(lines[1], /5 傳道示範：甲 \+ 乙 ⚠ 14 天前搭檔過（共 1 次）/);
+  assert.equal(repeated.structuredContent.data.repeats.length, 2);
+  assert.equal(repeated.structuredContent.data.repeats[0].slotId0, 'mw1_m0_0');
+
+  // Different partners: nothing repeated, and the reader is told so.
+  weeks = [pairWeek(1, today, pair('mw1_m0_0', 'mw1_m0_1', '甲', '乙')),
+    pairWeek(2, laterIso, pair('mw2_m0_0', 'mw2_m0_1', '乙', '丙'))];
+  const fresh = await call('check_pairs', { weeks: 8 });
+  assert.equal(fresh.content[0].text, '沒有重複搭檔');
+  assert.deepEqual(fresh.structuredContent.data.repeats, []);
+});
+
+test('修改指派在重複搭檔時加警告，force 也一樣，新搭檔與空搭檔不加', async () => {
+  const db = makeFakeDb({ weeks: [week], people: [], congregations: [{ id: 1 }] });
+  const people = [
+    { id: 1, name: '甲', status: 'active', tags: ['傳道示範'], gender: 'F' },
+    { id: 2, name: '乙', status: 'active', tags: ['傳道示範'], gender: 'F' },
+    { id: 3, name: '丙', status: 'active', tags: ['傳道示範'], gender: 'F' },
+  ];
+  const demoPart = { partKey: 'm0', partNum: 5, title: '傳道示範', cat: 'ministry', roleLabel: '學生/助手' };
+  // The same two sisters served together 62 days before the week being edited,
+  // in the opposite slot order (the pairing is order-independent).
+  const earlier = { id: 43, congregationId: 1, date: '11月 1日', isoDate: '2026-11-01', parts: [demoPart],
+    assignments: [{ slotId: 'mw43_m0_0', name: '乙' }, { slotId: 'mw43_m0_1', name: '甲' }] };
+  const target = { ...week, assignments: [{ slotId: 'mw42_m0_0', name: '甲' }] };
+  db.congregation.findUnique = async () => ({ people, weeks: [target, earlier], weekendRows: [] });
+  const ctx = { db, congregationId: 1, user: { role: 'ADMIN', congregationId: 1, displayName: '管理員' } };
+  const invoke = async (person, role, force) => (await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+    name: 'assign_midweek', arguments: { date: '2027-01-02', part: '示範', role, person, force },
+  } }, ctx, scheduleTools)).result;
+
+  const repeat = await invoke('乙', '助手', true);
+  assert.match(repeat.content[0].text, /⚠ 與 甲 在 62 天前搭檔過（共 1 次）$/);
+  assert.deepEqual(repeat.structuredContent.data.pairWarning, { with: '甲', days: 62, future: false, count: 1 });
+  assert.equal(repeat.isError, undefined);
+
+  const fresh = await invoke('丙', '助手', true);
+  assert.doesNotMatch(fresh.content[0].text, /⚠/);
+  assert.equal('pairWarning' in fresh.structuredContent.data, false);
+
+  // 乙+甲 IS a repeat, but the 助手 slot is empty here, so there is no partner.
+  const emptyCounterpart = await invoke('乙', '學生', true);
+  assert.doesNotMatch(emptyCounterpart.content[0].text, /⚠/);
+  assert.equal('pairWarning' in emptyCounterpart.structuredContent.data, false);
+});
+
 test('訂閱輸出含 VEVENT', async () => {
   const date = new Date();
   const isoDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

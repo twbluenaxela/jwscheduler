@@ -8,7 +8,8 @@ import { isMidweekSuspended, suspendedNotice } from '../weekType.mjs';
 import { collectAssignments } from '../assignments.mjs';
 import { buildPastHistory } from '../pastHistory.mjs';
 import { buildCandidates } from '../candidates.mjs';
-import { buildPairIndex, collectMidweekPairs, counterpartName } from '../pairHistory.mjs';
+import { buildPairIndex, collectMidweekPairs, counterpartName, pairingSummary, findRepeatPairs } from '../pairHistory.mjs';
+import { parseMidweekSlotId, buildMidweekSlotId } from '../slotId.mjs';
 import { applyMidweekAssignment, applyWeekendPatch } from '../mutations.mjs';
 import { meetingDatesInMonth, serviceEventsForPerson } from '../services.mjs';
 
@@ -124,6 +125,32 @@ const selectedWeeks = (c, count) => {
     return resolveWeek(toIsoDate(date), c.weeks, c.weekendRows);
   });
 };
+// The schedule in the shape the pure history/pair helpers eat: every part keyed
+// by its partKey through `id`, plus one flat slotId → name map across all weeks.
+const mappedWeeks = (c) => c.weeks.map((w) => ({ ...w, parts: w.parts.map((p) => ({ ...p, id: p.partKey })) }));
+const allAssignments = (c) => Object.assign({}, ...c.weeks.map(names));
+// The repeat-partner warning for an assignment the scheduler just wrote. Pure:
+// the caller passes the schedule as it was BEFORE the write, so the booking
+// being replaced cannot count as "another pairing" (same-date pairings are
+// ignored by the helpers anyway). Returns null unless the slot is half of a
+// 傳道示範 pair, the other half is filled, and the two served together inside
+// PAIR_REPEAT_WINDOW_DAYS. It never throws — a warning may not block a write.
+export function pairWarningFor(slotId, personName, mapped, assignments, ref) {
+  if (!ref) return null;
+  const parsed = parseMidweekSlotId(slotId);
+  if (!parsed || !parsed.partKey || parsed.index === null) return null;
+  const week = (mapped ?? []).find((w) => String(w.id) === String(parsed.weekId));
+  if (!week) return null;
+  const part = [...(week.treasures ?? []), ...(week.ministry ?? []), ...(week.living ?? []), ...(week.parts ?? [])]
+    .find((p) => p.id === parsed.partKey);
+  if (!part || part.cat !== 'ministry' || part.hideHelper) return null;
+  if (!String(part.roleLabel ?? '').includes('/')) return null;
+  const counterpart = assignments?.[buildMidweekSlotId(parsed.weekId, parsed.partKey, parsed.index === 0 ? 1 : 0)] ?? '';
+  if (!counterpart) return null;
+  const summary = pairingSummary(buildPairIndex(collectMidweekPairs(mapped, assignments)), personName, counterpart, ref);
+  if (!summary?.recent) return null;
+  return { with: counterpart, days: summary.days, future: summary.future, count: summary.count };
+}
 async function loadServices(ctx, from, to) {
   const date = { gte: from, ...(to ? { lte: to } : {}) };
   const [categories, assignments, fieldMeetings] = await Promise.all([
@@ -296,12 +323,29 @@ export const scheduleTools = [
     }
     return result(vacancies.join('\n') || '沒有空缺', { vacancies });
   }),
+  definition('check_pairs', '檢查重複搭檔 check repeated student/assistant pairs', { weeks: num('週數 1–12') }, [], async (ctx, a) => {
+    const c = await load(ctx);
+    const mapped = mappedWeeks(c);
+    const assignments = allAssignments(c);
+    // Repeats are found across the WHOLE schedule (a pairing next year still
+    // counts as a future repeat), then narrowed to the weeks the caller asked
+    // for - the same span list_vacancies uses.
+    const shown = new Set(selectedWeeks(c, a.weeks ?? 8).map(({ week }) => (week ? String(week.id) : null)).filter(Boolean));
+    const repeats = findRepeatPairs(mapped, assignments).filter((entry) => shown.has(String(entry.weekId)));
+    const byWeek = new Map(c.weeks.map((w) => [String(w.id), w]));
+    const lines = repeats.map((entry) => {
+      const week = byWeek.get(String(entry.weekId));
+      const part = (week?.parts ?? []).find((p) => p.partKey === entry.partKey);
+      return `${week?.date ?? ''} ${part?.partNum ?? ''} ${part?.title ?? ''}：${entry.a} + ${entry.b} ⚠ ${entry.nearestDays} 天${entry.future ? '後' : '前'}搭檔過（共 ${entry.count} 次）`;
+    });
+    return result(lines.join('\n') || '沒有重複搭檔', { repeats });
+  }),
   definition('suggest_assignee', '推薦適合的成員', { ...datePart, limit: num('筆數') }, ['date', 'part'], async (ctx, a) => {
     const c = await load(ctx);
     const { week } = resolveWeek(a.date, c.weeks, c.weekendRows);
     const slot = resolvePart(week, a.part, a.role);
-    const mapped = c.weeks.map((w) => ({ ...w, parts: w.parts.map((p) => ({ ...p, id: p.partKey })) }));
-    const assignments = Object.assign({}, ...c.weeks.map(names));
+    const mapped = mappedWeeks(c);
+    const assignments = allAssignments(c);
     const ref = resolveRowDate(week);
     const history = buildPastHistory(mapped, assignments, c.weekendRows, ref);
     const pair = { with: counterpartName(slot.slotId, mapped, assignments), index: buildPairIndex(collectMidweekPairs(mapped, assignments)), ref };
@@ -333,9 +377,21 @@ export const scheduleTools = [
     if (!cat) throw new Error('找不到此節目的資格類別');
     if (!a.force && (!person.tags.includes(cat.tag) || (cat.g !== 'any' && person.gender !== cat.g))) throw new Error(`此人不符合資格 ${cat.tag}；如確定仍要指派，請使用 force`);
     const before = names(week)[slot.slotId] || '（空）';
+    // Snapshot for the pair warning, taken BEFORE the write so the booking being
+    // replaced is never counted as another pairing.
+    const beforeMapped = mappedWeeks(c);
+    const beforeAssignments = allAssignments(c);
+    const ref = resolveRowDate(week);
     const written = await applyMidweekAssignment(ctx.db, ctx.user, slot.slotId, person.name);
     if (written.status !== 200) throw new Error(written.body.error);
     const message = `已將 ${week.date} ${slot.title}${slot.role ? `（${slot.role}）` : ''}改為 ${person.name}（原本：${before}）`;
+    // A repeat 學生/助手 pairing is a warning only - it must not block a write,
+    // and it must still be reported when `force` was used.
+    const warning = pairWarningFor(slot.slotId, person.name, beforeMapped, beforeAssignments, ref);
+    if (warning) {
+      return result(`${message}\n⚠ 與 ${warning.with} 在 ${warning.days} 天${warning.future ? '後' : '前'}搭檔過（共 ${warning.count} 次）`,
+        { slotId: slot.slotId, person: person.name, previous: before, pairWarning: warning });
+    }
     return result(message, { slotId: slot.slotId, person: person.name, previous: before });
   }),
   definition('clear_midweek', '清除週中委派', datePart, ['date', 'part'], async (ctx, a) => {
