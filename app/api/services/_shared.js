@@ -46,7 +46,8 @@ export function fieldPayload(data, partial = false) {
     (typeof out.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(out.time))
   )
     bad('時間格式錯誤');
-  if ((!partial || 'place' in out) && (typeof out.place !== 'string' || !out.place.trim())) bad('請輸入地點');
+  if ((!partial || 'place' in out) && out.place !== undefined && typeof out.place !== 'string') bad();
+  if (!partial && out.place === undefined) out.place = '';
   for (const key of ['territory', 'note']) if (out[key] != null && typeof out[key] !== 'string') bad();
   return out;
 }

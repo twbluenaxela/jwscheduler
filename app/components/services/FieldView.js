@@ -135,7 +135,6 @@ function FieldEditor({ meeting, month, people, request, close, reload, recentIds
         <label className="field">
           <span className="field__label">集合地點</span>
           <input
-            required
             className="field__input"
             value={form.place}
             onChange={(e) => change('place', e.target.value)}
@@ -283,7 +282,7 @@ export default function FieldView({
                 <div className="service-field-date">
                   {m}/{d}（{weekday}）{meeting.time}
                 </div>
-                <strong>{meeting.place}</strong>
+                {meeting.place && <strong>{meeting.place}</strong>}
                 <div>{meeting.leaderName || '尚未安排帶頭的人'}</div>
                 {meeting.territory && <div>區域：{meeting.territory}</div>}
                 {meeting.note && <div className="service-field-note">{meeting.note}</div>}

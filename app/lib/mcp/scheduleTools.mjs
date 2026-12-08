@@ -302,7 +302,7 @@ export const scheduleTools = [
     const dates = meetingDatesInMonth(month, c.weeks, c.weekendRows);
     const lines = categories.map(category => {
       let rows;
-      if (category.kind === 'field') rows = services.fieldMeetings.map(m => `${m.date} ${m.time} ${m.place}｜帶領：${m.leader?.name || '（空）'}｜地區：${m.territory || '（空）'}`);
+      if (category.kind === 'field') rows = services.fieldMeetings.map(m => `${m.date} ${m.time}${m.place ? ` ${m.place}` : ''}｜帶領：${m.leader?.name || '（空）'}｜地區：${m.territory || '（空）'}${m.note ? `｜備註：${m.note}` : ''}`);
       else if (category.kind === 'groups') rows = services.assignments.filter(x => x.categoryId === category.id).map(x => `${month}：${x.text || x.person?.name || '（空）'}`);
       else rows = dates.map(d => `${d.iso}：${category.positions.map(position => {
         const assignment = services.assignments.find(x => x.categoryId === category.id && x.date === d.iso && x.position === position);
@@ -323,6 +323,44 @@ export const scheduleTools = [
     if (person) await ctx.db.serviceAssignment.upsert({ where: { categoryId_date_position: { categoryId: category.id, date: a.date, position: a.position } }, create: { ...where, personId: person.id, text: null }, update: { personId: person.id, text: null } });
     else await ctx.db.serviceAssignment.deleteMany({ where });
     return result(`已將 ${a.date} ${category.name}（${a.position}）改為 ${person?.name || '（空）'}`, { ...where, person: person?.name ?? null });
+  }),
+  // 帶頭傳道 meetings are keyed by date + time (the app shows one card per slot),
+  // so the MCP tool upserts on exactly that pair. `place` is optional: the meeting
+  // can exist without one, and only supplied fields are written on an update.
+  definition('set_field_meeting', '新增或修改帶頭傳道安排（依日期與時間）', {
+    date: str('YYYY-MM-DD'),
+    time: str('HH:MM（24 小時制）'),
+    leader: str('帶頭的人姓名，可省略'),
+    note: str('備註，可省略'),
+    place: str('集合地點，可省略'),
+  }, ['date', 'time'], async (ctx, a) => {
+    if (!parseIsoDate(a.date) || toIsoDate(parseIsoDate(a.date)) !== a.date) throw new Error('日期格式錯誤');
+    if (typeof a.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(a.time)) throw new Error('時間格式錯誤');
+    const c = await load(ctx);
+    const existing = await ctx.db.fieldServiceMeeting.findMany({
+      where: { congregationId: ctx.congregationId, date: a.date, time: a.time },
+      include: { leader: { select: { name: true } } },
+    });
+    if (existing.length > 1) throw new Error('同一日期與時間有多筆帶頭傳道安排，請在應用程式確認');
+    const leader = a.leader?.trim() ? resolvePerson(a.leader, c.people) : null;
+    const data = {};
+    if (a.leader !== undefined) data.leaderId = leader?.id ?? null;
+    if (a.note !== undefined) data.note = a.note || null;
+    if (a.place !== undefined) data.place = a.place;
+    const meeting = existing.length
+      ? await ctx.db.fieldServiceMeeting.update({ where: { id: existing[0].id }, data })
+      : await ctx.db.fieldServiceMeeting.create({ data: { congregationId: ctx.congregationId, date: a.date, time: a.time, place: '', ...data } });
+    const leaderName = data.leaderId === undefined ? existing[0]?.leader?.name ?? null : leader?.name ?? null;
+    const lines = [
+      `已${existing.length ? '更新' : '新增'} ${meeting.date} ${meeting.time} 帶頭傳道安排`,
+      `帶領：${leaderName || '（空）'}`,
+      `地點：${meeting.place || '（空）'}`,
+    ];
+    if (meeting.note) lines.push(`備註：${meeting.note}`);
+    return result(lines.join('\n'), {
+      id: meeting.id, date: meeting.date, time: meeting.time, place: meeting.place ?? '',
+      leader: leaderName, note: meeting.note ?? null, created: !existing.length,
+    });
   }),
   definition('list_vacancies', '查詢空缺', { weeks: num('週數 1–12') }, [], async (ctx, a) => {
     const c = await load(ctx);

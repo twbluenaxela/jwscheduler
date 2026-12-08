@@ -83,8 +83,8 @@ export function serviceEventsForPerson({
         kind: 'field',
         isoDate: meeting.date,
         time: meeting.time,
-        label: `帶頭傳道 · ${meeting.place}`,
-        location: meeting.place,
+        label: meeting.place ? `帶頭傳道 · ${meeting.place}` : '帶頭傳道',
+        location: meeting.place || undefined,
         description: [meeting.territory, meeting.note].filter(Boolean).join('\n'),
       });
   }
