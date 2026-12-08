@@ -275,7 +275,8 @@ test('個人與服務工具合併安排、顯示月表及修改服務', async ()
   ];
   const meeting = { ...week, isoDate: today, weekdayPill: '星期三 · 19:30', assignments: [{ slotId: 'mw42_t0_0', name: person.name }] };
   const assignments = [{ categoryId: 1, date: today, position: '左邊', personId: 7, person: { name: person.name } }, { categoryId: 2, date: `${month}-01`, position: '小組', text: 'A' }];
-  const field = [{ date: today, time: '09:00', place: '公園', leaderId: 7, leader: { name: person.name }, territory: '第一区' }];
+  const field = [{ date: today, time: '09:00', place: '公園', leaderId: 7, leader: { name: person.name }, territory: '第一区' },
+    { date: today, time: '10:00', place: '', leaderId: null, note: '下雨改室內' }];
   let written;
   const db = {
     congregation: { findUnique: async () => ({ people: [person], weeks: [meeting], weekendRows: [] }) },
@@ -296,6 +297,8 @@ test('個人與服務工具合併安排、顯示月表及修改服務', async ()
   assert.match(schedule.content[0].text, /左邊 → 王小明/);
   assert.match(schedule.content[0].text, /打掃\n.*A/);
   assert.match(schedule.content[0].text, /公園｜帶領：王小明｜地區：第一区/);
+  assert.match(schedule.content[0].text, /10:00｜帶領：/);
+  assert.match(schedule.content[0].text, /備註：下雨改室內/);
   assert.match((await call('get_service_schedule', { month, category: 'field' })).content[0].text, /帶頭傳道/);
   await call('set_service_assignment', { category: 'microphone', date: today, position: '右邊', person: '王小明' });
   assert.equal(written.create.personId, 7);
@@ -304,4 +307,51 @@ test('個人與服務工具合併安排、顯示月表及修改服務', async ()
   assert.equal((await call('set_service_assignment', { category: 'field', date: today, position: '', person: '' })).isError, true);
   assert.match((await call('get_my_assignments', {}, { ...ctx, user: { role: 'ADMIN', displayName: '未知' } })).content[0].text, /請問您是哪一位/);
   assert.equal((await call('set_service_assignment', {}, { ...ctx, user: { role: 'VIEWER' } })).isError, true);
+});
+
+test('帶頭傳道依日期與時間新增或更新，地點可留空，重複時拒絕', async () => {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const person = { id: 7, name: '王小明', congregationId: 1 };
+  const meetings = [];
+  const db = {
+    congregation: { findUnique: async () => ({ people: [person], weeks: [], weekendRows: [] }) },
+    fieldServiceMeeting: {
+      findMany: async ({ where }) => meetings
+        .filter((m) => m.congregationId === where.congregationId && m.date === where.date && m.time === where.time)
+        .map((m) => ({ ...m, leader: m.leaderId === person.id ? { name: person.name } : null })),
+      create: async ({ data }) => {
+        const row = { id: meetings.length + 1, ...data };
+        meetings.push(row);
+        return { ...row };
+      },
+      update: async ({ where: { id }, data }) => {
+        const row = meetings.find((m) => m.id === id);
+        Object.assign(row, data);
+        return { ...row };
+      },
+    },
+  };
+  const invoke = async (args, user = { role: 'ADMIN' }) => (await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'set_field_meeting', arguments: args } }, { db, congregationId: 1, user }, scheduleTools)).result;
+
+  const created = await invoke({ date: today, time: '09:30', leader: '王小明' });
+  assert.equal(created.isError, undefined);
+  assert.match(created.content[0].text, /已新增 .* 09:30 帶頭傳道安排/);
+  assert.equal(meetings[0].place, '');
+  assert.equal(meetings[0].leaderId, 7);
+
+  const updated = await invoke({ date: today, time: '09:30', place: '公園', note: '下雨改室內' });
+  assert.equal(updated.isError, undefined);
+  assert.match(updated.content[0].text, /已更新 .* 帶頭傳道安排\n帶領：王小明\n地點：公園\n備註：下雨改室內/);
+  assert.equal(meetings.length, 1);
+  assert.equal(meetings[0].leaderId, 7);
+
+  meetings.push({ id: 2, congregationId: 1, date: today, time: '09:30', place: '' });
+  const ambiguous = await invoke({ date: today, time: '09:30', place: '公園' });
+  assert.equal(ambiguous.isError, true);
+  assert.match(ambiguous.content[0].text, /多筆/);
+
+  assert.equal((await invoke({ date: '2026-02-30', time: '09:30' })).isError, true);
+  assert.equal((await invoke({ date: today, time: '9:30' })).isError, true);
+  assert.equal((await invoke({ date: today, time: '09:30' }, { role: 'VIEWER' })).isError, true);
 });
