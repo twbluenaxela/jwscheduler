@@ -8,7 +8,9 @@ const series = (value) => SERIES_LABELS[value] || value;
 const language = (value) => LANGUAGE_LABELS[value] || value || '未知語言';
 const state = (value) => STATUS_LABELS[value] || value;
 const date = (value) => value ? new Date(value).toISOString().slice(0, 10) : '日期不明';
-const pub = (value) => value ? `${value.name || '未知書刊'} ${value.code || ''}`.trim() : '未知書刊';
+const title = (value) => value ? `${value.name || '未知書刊'} ${value.code || ''}`.trim() : '未知書刊';
+// Chinese is the unmarked default; request lines always name the language.
+const pub = (value, always = false) => `${title(value)}${value?.language && (always || value.language !== 'CHT') ? `（${language(value.language)}）` : ''}`;
 const flags = (row) => `${row.specialOrder ? '（特別預訂）' : ''}${row.orderable === false ? '（暫停訂購）' : ''}`;
 const empty = (rows) => rows.length ? rows : ['無'];
 const permitted = new Set([
@@ -18,6 +20,8 @@ const permitted = new Set([
   'publication', 'person', 'shipment', 'subscriptions', 'requests', 'deliveries', 'lines', 'count', 'groups', 'remainders', 'remainder',
   'subscribed', 'lastReceived', 'issueCode', 'diff', 'delivered', 'deliveredQuantity', 'short', 'rawCode', 'issue', 'lineCount',
   'totalQuantity', 'data', 'entries', 'literatureNote', 'orderable', 'specialOrder', 'gender',
+  // Order list
+  'toOrder', 'fromStock', 'standing', 'hubCode', 'need', 'stock', 'order', 'personName', 'guestName', 'label', 'now', 'last',
 ]);
 export function cleanResult(value, key = '') {
   if (value instanceof Date) return date(value);
@@ -34,7 +38,7 @@ export function cleanResult(value, key = '') {
   }));
 }
 function requestLine(row) {
-  return `#${row.id} ${pub(row.publication)} ×${row.quantity} ${state(row.status)}${row.note ? `（${row.note}）` : ''}`;
+  return `#${row.id} ${pub(row.publication, true)} ×${row.quantity} ${state(row.status)}${row.note ? `（${row.note}）` : ''}`;
 }
 function formatPerson(data) {
   const subscriptions = data.subscriptions.map((r) => `${series(r.series)} ${language(r.language)} ×${r.quantity}`);
@@ -89,12 +93,13 @@ export function formatResult(name, summary, data) {
     case 'get_order_list': {
       // Paused titles stay visible as demand but do not count toward the order.
       const paused = [...data.toOrder, ...data.fromStock].filter((row) => row.orderable === false);
+      const code = (row) => `${row.hubCode}${row.publication?.language ? ` ${language(row.publication.language)}` : ''}`;
       lines = [
         '要訂：',
-        ...data.toOrder.filter((row) => row.orderable !== false).map((row) => `${row.hubCode} ×${row.order}（需要 ${row.need}，庫存 ${row.stock}）${flags(row)}`),
+        ...data.toOrder.filter((row) => row.orderable !== false).map((row) => `${code(row)} ×${row.order}（需要 ${row.need}，庫存 ${row.stock}）${flags(row)}`),
         '庫存夠，直接發：',
-        ...data.fromStock.filter((row) => row.orderable !== false).map((row) => `${row.hubCode} ×${row.need}${flags(row)}`),
-        ...(paused.length ? ['暫停訂購（目前無法向分部訂購）：', ...paused.map((row) => `${row.hubCode} 需要 ${row.need}${flags(row)}`)] : []),
+        ...data.fromStock.filter((row) => row.orderable !== false).map((row) => `${code(row)} ×${row.need}${flags(row)}`),
+        ...(paused.length ? ['暫停訂購（目前無法向分部訂購）：', ...paused.map((row) => `${code(row)} 需要 ${row.need}${flags(row)}`)] : []),
         '定期要調整：',
         ...data.standing.map((row) => `${row.label}：現在 ${row.now} 本，上次到 ${row.last} 本，改成 ${row.now}${flags(row)}`),
       ];

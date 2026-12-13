@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import db from '../../../lib/db';
 import { auth, fail, id, quantity, note, status, mapped, scoped } from '../../../lib/literatureApi';
+import { editionFor } from '../../../lib/literatureEditions.mjs';
 export async function GET(request) {
   try {
     const congregationId = await auth(request);
@@ -18,9 +19,11 @@ export async function POST(request) {
     const body = await request.json();
     const personId = id(body.personId), publicationId = id(body.publicationId);
     await scoped('person', personId, congregationId);
-    await scoped('publication', publicationId, congregationId);
+    const publication = await scoped('publication', publicationId, congregationId);
     const state = status(body.status ?? 'pending');
-    const item = await db.literatureRequest.create({ data: { congregationId, personId, publicationId, quantity: quantity(body.quantity ?? 1), note: note(body.note), status: state, deliveredAt: state === 'delivered' ? new Date() : null } });
+    const amount = quantity(body.quantity ?? 1), text = note(body.note);
+    const edition = await editionFor(db, congregationId, publication, body.language ?? publication.language);
+    const item = await db.literatureRequest.create({ data: { congregationId, personId, publicationId: edition.id, quantity: amount, note: text, status: state, deliveredAt: state === 'delivered' ? new Date() : null } });
     return NextResponse.json({ request: mapped(item) });
   } catch (error) { return fail(error); }
 }

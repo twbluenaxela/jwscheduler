@@ -115,7 +115,7 @@ export function handoutItem(publication, recipient, shipmentId = null) {
   const names = { w: '研讀版', wlp: '大字', mwb: '手冊', g: '警醒', wp: '公眾版' };
   const language = publication.language === 'ENG' ? ' 英' : publication.language === 'JPN' ? ' 日' : '';
   const issue = /\.(\d{1,2})$/.exec(publication.code || '');
-  const label = series ? `${names[series]}${language}${issue ? ` ${Number(issue[1])}${['g', 'wp'].includes(series) ? '期' : '月'}` : ''}` : publication.name;
+  const label = series ? `${names[series]}${language}${issue ? ` ${Number(issue[1])}${['g', 'wp'].includes(series) ? '期' : '月'}` : ''}` : `${publication.name}${language}`;
   return {
     key: `${shipmentId || 'none'}-${publication.id}-${recipient.personId}-${recipient.requestId || 'subscription'}`,
     publicationId: publication.id, code: publication.code, language: publication.language,

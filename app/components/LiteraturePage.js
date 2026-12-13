@@ -36,6 +36,10 @@ export default function LiteraturePage({ firebaseUser, people = [], formSeen, ne
       setLoading(false);
     }
   }, [request]);
+  // Refreshes titles in place, without the loading state that would remount the view.
+  const reloadItems = useCallback(async () => {
+    setItems((await request('/api/literature')).publications);
+  }, [request]);
   const loadInitial = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -75,7 +79,7 @@ export default function LiteraturePage({ firebaseUser, people = [], formSeen, ne
       </div>
       {view !== 'catalog' && loading && <p className="lit-loading">正在載入書刊…</p>}
       {view !== 'catalog' && loadError && <div className="imp-error">{loadError} <button className="btn" onClick={load}>重試</button></div>}
-      {!loading && !loadError && view === 'requests' && <RequestsView people={people} items={displayItems} request={request} formSeen={formSeen} newFormCount={newFormCount} markFormsSeen={markFormsSeen} />}
+      {!loading && !loadError && view === 'requests' && <RequestsView people={people} items={displayItems} request={request} formSeen={formSeen} newFormCount={newFormCount} markFormsSeen={markFormsSeen} reloadItems={reloadItems} />}
       {(!loading || items.length > 0) && !loadError && view === 'shipments' && <HandoutView items={displayItems} request={request} reloadCatalog={load} />}
       {(!loading || items.length > 0) && !loadError && view === 'inventory' && <InventoryView people={people} items={displayItems} request={request} reloadCatalog={load} />}
       {view === 'catalog' && <CatalogView items={items} setItems={setItems} loading={loading} loadError={loadError} load={load} request={request} />}

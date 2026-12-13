@@ -20,7 +20,9 @@ export function resolvePerson(query, people) {
   if (!scored.length) throw new Error(`找不到「${query}」，請向使用者確認正確姓名`);
   throw new Error(`找不到「${query}」，可能是：${candidates(scored, (p) => `${p.name}（${p.serviceGroup || '未分組'}）`)}。請向使用者確認正確姓名後再操作`);
 }
-export function resolvePublication(args, publications) {
+// `prefer` breaks a tie between language editions of one title: that language,
+// else Chinese. A language written in the query still wins.
+export function resolvePublication(args, publications, prefer) {
   if (args.publication_id != null) {
     const found = publications.find((p) => String(p.id) === String(args.publication_id));
     if (!found) throw new Error('找不到書刊');
@@ -35,6 +37,11 @@ export function resolvePublication(args, publications) {
   let best = exact.length ? exact : matches;
   if (hints.language) best = best.filter((p) => p.language === hints.language);
   if (hints.format) best = best.filter((p) => p.format === hints.format);
+  if (prefer && !hints.language && best.length > 1) {
+    const inLanguage = (language) => best.filter((p) => p.language === language);
+    const preferred = inLanguage(prefer).length ? inLanguage(prefer) : inLanguage('CHT');
+    if (preferred.length) best = preferred;
+  }
   if (best.length === 1) return best[0];
   throw new Error(`書刊不明確，候選：${candidates(best.length ? best : matches, (p) => `${p.name} ${p.code} ${p.language} ${p.format}`)}`);
 }
