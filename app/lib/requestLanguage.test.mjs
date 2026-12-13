@@ -53,6 +53,7 @@ test('editionFor keeps a matching language and creates a missing edition once', 
   assert.notEqual(english.id, 120);
   assert.deepEqual([english.code, english.language, english.format, english.name, english.specialOrder, english.itemNumber ?? null],
     ['gwt1', 'ENG', 'standard', '聖經導讀', true, null]);
+  assert.equal(english.requestable, false, 'a new edition stays off the public form');
   assert.equal((await editionFor(db, 1, book, 'ENG')).id, english.id);
   assert.equal(db.pubs.length, 2);
   await assert.rejects(editionFor(db, 1, book, 'FRA'), /語言/);
