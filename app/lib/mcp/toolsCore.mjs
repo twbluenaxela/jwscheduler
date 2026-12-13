@@ -4,6 +4,8 @@ import { allocateShipment, seriesOf } from '../literatureShipments.mjs';
 import { isCountable } from '../literatureInventory.mjs';
 import { buildOrderList, standingOrders } from '../literatureOrders.mjs';
 import { resolvePerson, resolvePublication } from './resolution.mjs';
+import { REQUEST_LANGUAGES, editionFor, languageChange } from '../literatureEditions.mjs';
+import { LANGUAGE_LABELS } from '../literature.mjs';
 
 export function createTools({ countData, refreshLines, validateMonth, nonnegative, quantity, note, status, id }) {
 const field = (type, description, extra = {}) => ({ type, description, ...extra });
@@ -12,7 +14,8 @@ const number = (description, extra) => field('integer', description, extra);
 const people = (ctx) => ctx.db.person.findMany({ where: { congregationId: ctx.congregationId, status: { not: 'inactive' } } });
 const publications = (ctx) => ctx.db.publication.findMany({ where: { congregationId: ctx.congregationId } });
 const person = async (ctx, name) => resolvePerson(name, await people(ctx));
-const publication = async (ctx, args) => resolvePublication(args, await publications(ctx));
+const publication = async (ctx, args, language = 'CHT') => resolvePublication(args, await publications(ctx), language);
+const requestLanguage = () => string('語言（預設 CHT）', { enum: REQUEST_LANGUAGES });
 const output = (summary, data) => ({ summary, data });
 const definition = (name, description, properties, required, handler) => ({
   name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, handler,
@@ -67,12 +70,14 @@ return [
     return output(`${p.name}的書刊資料`, { person: p.name, group: p.serviceGroup, literatureNote: p.literatureNote, subscriptions, requests, deliveries });
   }),
   definition('add_request', '新增書刊申請 add request order',
-    { ...personField, ...pubFields, quantity: number('數量'), note: string('備註') }, ['person'], async (ctx, a) => {
+    { ...personField, ...pubFields, language: requestLanguage(), quantity: number('數量'), note: string('備註') }, ['person'], async (ctx, a) => {
     const p = await person(ctx, a.person);
-    const pub = await publication(ctx, a);
+    const found = await publication(ctx, a, a.language);
+    const amount = quantity(a.quantity ?? 1), text = note(a.note);
+    const pub = await editionFor(ctx.db, ctx.congregationId, found, a.language ?? found.language);
     const row = await ctx.db.literatureRequest.create({ data: { congregationId: ctx.congregationId, personId: p.id,
-      publicationId: pub.id, quantity: quantity(a.quantity ?? 1), note: note(a.note), status: 'pending' } });
-    return output(`已為${p.name}新增：${pub.name} ${pub.code} ×${row.quantity}（待訂）`, row);
+      publicationId: pub.id, quantity: amount, note: text, status: 'pending' } });
+    return output(`已為${p.name}新增：${pub.name} ${pub.code}（${LANGUAGE_LABELS[pub.language] || pub.language}）×${row.quantity}（待訂）`, row);
   }),
   definition('set_subscription', '設定定期訂閱 set subscription', { ...personField, series: string('系列', { enum: ['w', 'wlp', 'mwb', 'g', 'wp'] }),
     language: string('語言', { enum: ['CHT', 'ENG', 'JPN'] }), quantity: number('數量，0 停用') }, ['person', 'series', 'quantity'], async (ctx, a) => {
@@ -86,7 +91,8 @@ return [
     return output(`已設定${p.name}的 ${a.series} ${language} 訂閱數量為 ${a.quantity}`, row);
   }),
   definition('update_request', '更新申請 update request status',
-    { request_id: string('申請 ID'), status: string('狀態'), quantity: number('數量'), note: string('備註') },
+    { request_id: string('申請 ID'), status: string('狀態'), quantity: number('數量'), note: string('備註'),
+      language: string('語言', { enum: REQUEST_LANGUAGES }) },
     ['request_id'], async (ctx, a) => {
     const row = await ctx.db.literatureRequest.findFirst({ where: { id: id(a.request_id), congregationId: ctx.congregationId } });
     if (!row) throw new Error('找不到申請');
@@ -96,6 +102,11 @@ return [
     if (a.status !== undefined) {
       data.status = status(a.status);
       data.deliveredAt = a.status === 'delivered' ? row.deliveredAt ?? new Date() : null;
+    }
+    if (a.language !== undefined) {
+      const change = await languageChange(ctx.db, ctx.congregationId, row, a.language);
+      // An explicit status in the same call wins over the automatic re-queue.
+      Object.assign(data, a.status === undefined ? change : { ...change, status: data.status });
     }
     const updated = await ctx.db.literatureRequest.update({ where: { id: row.id }, data, include: { publication: true } });
     return output('已更新申請', updated);
@@ -126,7 +137,9 @@ return [
     ['slip_number', 'person'], async (ctx, a) => {
     const p = await person(ctx, a.person);
     const result = await sorting(ctx, a.slip_number);
-    const pub = a.publication ? await publication(ctx, a) : null;
+    // Resolve among this slip's titles, so "gwt1" finds the edition that shipped.
+    const shipped = [...new Set(result.allocations.map((x) => x.publication).filter(Boolean))];
+    const pub = a.publication ? resolvePublication(a, shipped, 'CHT') : null;
     const entries = result.allocations.filter((x) => !pub || x.publication?.id === pub.id)
       .flatMap((x) => x.recipients.filter((r) => r.personId === p.id).map((r) => ({ ...r, publicationId: x.publication.id })));
     if (!entries.length) throw new Error('此裝箱單沒有分配給此人的指定書刊');

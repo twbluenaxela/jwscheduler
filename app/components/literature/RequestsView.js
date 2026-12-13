@@ -16,6 +16,8 @@ const json = (method, data) => ({
   body: JSON.stringify(data),
 });
 
+const languageOf = (p) => LANGUAGES[p?.language] || p?.language || '';
+
 function GuestGroup({ requests, query, publication, select }) {
   const guests = requests.filter((r) => !r.personId && open(r) && (r.guestName || '').includes(query.trim()));
   const names = [...new Set(guests.map((r) => r.guestName))];
@@ -31,7 +33,7 @@ function GuestGroup({ requests, query, publication, select }) {
               <span>
                 {guests
                   .filter((r) => r.guestName === name)
-                  .map((r) => `${publication(r.publicationId)?.name || '書刊'} ×${r.quantity}`)
+                  .map((r) => `${publication(r.publicationId)?.name || '書刊'}（${languageOf(publication(r.publicationId))}） ×${r.quantity}`)
                   .join(' · ')}
               </span>
               <small>{guests.find((r) => r.guestName === name)?.guestNote}</small>
@@ -57,7 +59,7 @@ function GuestRequestsSheet({ name, requests, people, publication, mutate, setSn
           <PubThumb publication={publication(row.publicationId)} />
           <div className="lit-guest-review-content">
           <strong>
-            {publication(row.publicationId)?.name} ×{row.quantity}
+            {publication(row.publicationId)?.name}（{languageOf(publication(row.publicationId))}） ×{row.quantity}
           </strong>
           <span>{row.guestNote}</span>
           <button className="btn" onClick={() => archive(row)}>
@@ -89,7 +91,7 @@ function GuestRequestsSheet({ name, requests, people, publication, mutate, setSn
   );
 }
 
-export default function RequestsView({ people, items, request, formSeen, newFormCount, markFormsSeen }) {
+export default function RequestsView({ people, items, request, formSeen, newFormCount, markFormsSeen, reloadItems }) {
   const [data, setData] = useState({ subscriptions: [], requests: [] });
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -186,7 +188,10 @@ export default function RequestsView({ people, items, request, formSeen, newForm
     setBusy(true);
     setError('');
     try {
-      await request(path, init);
+      const result = await request(path, init);
+      // Choosing another language can create that edition; fetch it before showing it.
+      const added = result?.request?.publicationId;
+      if (added && !items.some((row) => sameId(row.id, added))) await reloadItems();
       await load();
       return true;
     } catch (err) {
@@ -437,7 +442,7 @@ export default function RequestsView({ people, items, request, formSeen, newForm
                   <div className="lit-review-text">
                     <strong className="lit-review-name">{pub?.name || '書刊'}</strong>
                     <span className="lit-review-meta">
-                      {details}{details && ' '}×{r.quantity} {r.source === 'form' && <small className="lit-badge">表單</small>}
+                      {details}{details && ' · '}{languageOf(pub)} ×{r.quantity} {r.source === 'form' && <small className="lit-badge">表單</small>}
                     </span>
                   </div>
                   <div className="lit-review-controls">
@@ -453,6 +458,20 @@ export default function RequestsView({ people, items, request, formSeen, newForm
                         .map(([key, label]) => (
                           <option key={key} value={key}>{label}</option>
                         ))}
+                    </select>
+                    <select
+                      className="field__input"
+                      value={pub?.language || 'CHT'}
+                      disabled={busy || r.status === 'delivered'}
+                      aria-label={`${pub?.name || '書刊'}語言`}
+                      onChange={(e) => {
+                        if (['ordered', 'received'].includes(r.status) && !window.confirm('改語言後會退回「待訂」，要重新訂購。確定？')) return;
+                        mutate(`/api/literature/requests/${r.id}`, json('PATCH', { language: e.target.value }));
+                      }}
+                    >
+                      {Object.entries(LANGUAGES).map(([key, label]) => (
+                        <option key={key} value={key}>{label}</option>
+                      ))}
                     </select>
                     <Menu items={[
                       {
@@ -523,7 +542,10 @@ export default function RequestsView({ people, items, request, formSeen, newForm
               <select
                 className="field__input"
                 value={form.type}
-                onChange={(e) => setForm({ ...form, type: e.target.value })}
+                onChange={(e) => {
+                  setPubQuery('');
+                  setForm({ ...form, type: e.target.value, language: 'CHT', publicationId: '' });
+                }}
               >
                 <option value="subscription">定期</option>
                 <option value="request">單次</option>
@@ -581,18 +603,30 @@ export default function RequestsView({ people, items, request, formSeen, newForm
                         type="button"
                         key={p.id}
                         onClick={() => {
-                          setForm({ ...form, publicationId: p.id });
+                          setForm({ ...form, publicationId: p.id, language: p.language });
                           setPubQuery(localizedName(p, items));
                         }}
                       >
                         <PubThumb publication={p} />
                         <span>
-                          {localizedName(p, items)} · {issueLabel(p.code)}
+                          {localizedName(p, items)} · {issueLabel(p.code)}{p.language !== 'CHT' && ` · ${languageOf(p)}`}
                         </span>
                       </button>
                     ))}
                   </div>
                 )}
+                <label className="field">
+                  <span className="field__label">語言</span>
+                  <select
+                    className="field__input"
+                    value={form.language}
+                    onChange={(e) => setForm({ ...form, language: e.target.value })}
+                  >
+                    {Object.entries(LANGUAGES).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                </label>
               </>
             )}
             <label className="field">

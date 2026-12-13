@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Icon from './Icon';
-import PubThumb, { Sheet } from './PubThumb';
+import PubThumb, { LANGUAGES, Sheet } from './PubThumb';
 
 function OrderRow({ row, stock, mark, busy, paused }) {
   const [expanded, setExpanded] = useState(false);
@@ -23,6 +23,7 @@ function OrderRow({ row, stock, mark, busy, paused }) {
           <PubThumb publication={publication} />
           <span className="lit-order-name">
             {publication.name}
+            {publication.language && <small className="lit-badge">{LANGUAGES[publication.language] || publication.language}</small>}
             {publication.specialOrder && <small className="lit-badge">特別預訂</small>}
           </span>
           <span className="lit-order-quantity">

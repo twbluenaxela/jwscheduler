@@ -1190,3 +1190,7 @@ const base = part.cbsRef ? `${part.title}（${part.cbsRef}）` : part.title;
 - Never ask whether to commit, push or merge. After the checks/tests pass, do all of it automatically: branch `claude/<topic>`, commit, push, open a PR, wait for checks (GitGuardian), squash-merge, pull main.
 - Stop at merge. The owner runs `fly deploy` themselves; never deploy.
 - Anything that fails checks/tests is not committed — fix it first.
+
+## 書刊申請的語言
+
+A request has no language column: each language is its own `Publication` row (same `code` and `format`), and a request's language is the row it points to. `app/lib/literatureEditions.mjs` creates a missing CHT/ENG/JPN edition on demand. Moving an `ordered`/`received` request to another language puts it back to `pending`; a delivered one cannot change. Order list, packing-slip matching, handouts and inventory all key on the publication row, so they separate languages without extra code.
