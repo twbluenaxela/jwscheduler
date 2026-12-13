@@ -9,11 +9,12 @@ export async function editionFor(db, congregationId, publication, language) {
   if (publication.language === language) return publication;
   if (!REQUEST_LANGUAGES.includes(language)) throw fail('語言必須是 CHT、ENG 或 JPN');
   const key = { congregationId, code: publication.code, language, format: publication.format };
-  const { name, category, hubGroup, issue, specialOrder, orderable, requestable, countable } = publication;
+  const { name, category, hubGroup, issue, specialOrder, orderable, countable } = publication;
   // itemNumber, aliases and covers differ per language, so they are not copied.
+  // An edition made for one request is not offered on the public form.
   return db.publication.upsert({
     where: { congregationId_code_language_format: key },
-    create: { ...key, name, category, hubGroup, issue, specialOrder, orderable, requestable, countable, aliases: [] },
+    create: { ...key, name, category, hubGroup, issue, specialOrder, orderable, requestable: false, countable, aliases: [] },
     update: {},
   });
 }
