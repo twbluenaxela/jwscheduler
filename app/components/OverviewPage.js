@@ -88,7 +88,7 @@ function ChangesPanel() {
                 className="ov-reset-btn"
                 onClick={handleClearLogs}
                 disabled={loading}
-                style={{ color: '#d32f2f', borderColor: '#ffcdd2', backgroundColor: '#ffebee' }}
+                style={{ color: 'var(--special)', borderColor: 'var(--error-line)', backgroundColor: 'var(--error-soft)' }}
               >
                 清除
               </button>

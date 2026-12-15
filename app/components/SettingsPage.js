@@ -5,6 +5,7 @@ import { useAuth, getToken } from '../lib/auth-context';
 import { syncWeeksToDrive } from '../lib/driveSync';
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase-client';
+import { readTheme, saveTheme } from '../lib/theme.mjs';
 
 const DAY_SHORT = ['一','二','三','四','五','六','日'];
 
@@ -53,6 +54,7 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
   const [displayNameEdit, setDisplayNameEdit] = useState(dbUser?.displayName ?? '');
   const [nameSaving, setNameSaving] = useState(false);
   const [nameStatus, setNameStatus] = useState(''); // '' | 'ok' | 'err'
+  const [theme, setTheme] = useState(readTheme);
 
   const [driveSyncing, setDriveSyncing] = useState(false);
   const [driveResult, setDriveResult] = useState(null); // { ok, msg, results }
@@ -215,6 +217,15 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
           {nameStatus === 'err' && <span className="settings-save-err">儲存失敗，請重試</span>}
         </div>
       </div>
+      <h3 className="settings-h" style={{ marginTop: 20 }}>外觀</h3>
+      <div className="settings-card">
+        <div className="settings-theme" role="group" aria-label="外觀">
+          {[['system', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([value, label]) => (
+            <button key={value} type="button" className="chip" aria-pressed={theme === value}
+              onClick={() => { saveTheme(value); setTheme(value); }}>{label}</button>
+          ))}
+        </div>
+      </div>
     </>
   );
 
@@ -367,7 +378,7 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
           </ul>
         )}
         {!process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID && (
-          <p className="settings-hint" style={{ marginTop: 8, color: 'var(--danger, #c00)' }}>
+          <p className="settings-hint" style={{ marginTop: 8, color: 'var(--special)' }}>
             尚未設定 NEXT_PUBLIC_GOOGLE_CLIENT_ID，同步功能停用。
           </p>
         )}

@@ -402,6 +402,62 @@ test('週中 匯出 menu: 文字 / JPG / 複製圖片 / Excel / PDF produce real
   }
 });
 
+test('週中 dark mode: 匯出 JPG stays light and leaves no light-scope behind', { timeout: 300_000 }, async () => {
+  const darkContext = await browser.newContext({
+    permissions: ['clipboard-read', 'clipboard-write'],
+    acceptDownloads: true,
+    viewport: DESKTOP,
+    colorScheme: 'dark',
+  });
+  try {
+    const { page, errors, dialogs } = await openFixture(darkContext, 'midweek');
+    try {
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      const [r, g, b] = bodyBg.match(/\d+/g).map(Number);
+      const bodyLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      assert.ok(bodyLuma < 80, `body background is not dark: ${bodyBg} (luminance ${bodyLuma.toFixed(1)})`);
+
+      await openExport(page);
+      const jpg = await download(page, () => clickItem(page, '匯出 JPG'));
+      const jpgBytes = fs.readFileSync(jpg.file);
+      // Decoded exactly like analyzeImage in helpers.mjs (base64 → Blob →
+      // createImageBitmap → canvas), then judged on its own pixels: a dark-mode
+      // capture that forgot `.light-scope` would come out dark here.
+      const meanLuma = await page.evaluate(async (b64) => {
+        const binary = atob(b64);
+        const raw = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) raw[i] = binary.charCodeAt(i);
+        const bitmap = await createImageBitmap(new Blob([raw], { type: 'image/jpeg' }));
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close?.();
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+        }
+        return sum / (data.length / 4);
+      }, jpgBytes.toString('base64'));
+      assert.ok(meanLuma > 200, `週中 dark JPG mean luminance ${meanLuma.toFixed(1)} is not light (limit 200)`);
+
+      assert.equal(
+        await page.locator('.light-scope').count(),
+        0,
+        'the captured node still has class light-scope after the export',
+      );
+      assertSilent({ errors, dialogs }, '週中 dark JPG');
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await darkContext.close();
+  }
+});
+
 test('週中 匯出 in EDIT mode captures the read-only stage, not the editable card', { timeout: 300_000 }, async () => {
   const { page, errors, dialogs } = await openFixture(context, 'midweek', { query: '?editing=1' });
   const failures = [];

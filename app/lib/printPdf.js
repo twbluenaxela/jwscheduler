@@ -150,12 +150,16 @@ async function captureOnce(node, { format, background, quality }) {
 // rule 1px above the card's bottom, which in the flattened capture read as a
 // stray dark line along the bottom of every JPEG and PDF page. globals.css drops
 // that one rule for `html.is-exporting` only, so the screen is untouched.
+// The node is also re-lit with the light tokens for the shot (`.light-scope`),
+// on the node rather than on the page so a multi-week export does not strobe
+// the whole screen.
 const CAPTURE_CLASS = 'is-exporting';
 
 async function capture(node, { format = 'jpeg', background = '#ffffff', quality = 0.95 } = {}) {
   await settle();
   const root = document.documentElement;
   root.classList.add(CAPTURE_CLASS);
+  node.classList.add('light-scope');
   try {
     const first = await captureOnce(node, { format, background, quality });
     if (sameBox(first.box, captureBox(node))) return first.dataUrl;
@@ -163,6 +167,7 @@ async function capture(node, { format = 'jpeg', background = '#ffffff', quality 
     return (await captureOnce(node, { format, background, quality })).dataUrl;
   } finally {
     root.classList.remove(CAPTURE_CLASS);
+    node.classList.remove('light-scope');
   }
 }
 

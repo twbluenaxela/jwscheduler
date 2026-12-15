@@ -315,6 +315,11 @@ app/
                          integration-tested with an in-memory fake. Routes wrap these with auth
     line-webhook.mjs   — framework-free LINE handlers (handleFollow / handleMessage) + keyword
                          and help-text constants; db + reply (+ now) injected for testing
+    theme.mjs          — 外觀 preference, per device: 'system' (default) | 'light' | 'dark',
+                         stored in localStorage `theme`. `THEME_SCRIPT` runs inline in <head>
+                         (layout.js) before first paint and owns `<html data-theme>`;
+                         `readTheme`/`saveTheme` back the 外觀 selector in Settings (via
+                         `window.__applyTheme()`). Unit-tested in `theme.test.mjs`
     test-support/fake-db.mjs — in-memory Prisma stand-in (a "fake", not a mock) used by the
                          integration tests; only the methods the routes use. NOT for app code
   components/
@@ -731,6 +736,20 @@ variant, ministry 演講 brothers-only — all encoded in suggest.js + partTypes
 ```
 
 Button variants: `.btn--primary`, `.btn--ghost`, `.btn--danger`, `.btn--sm`, `.btn--notify`
+
+**Dark mode.** `<html data-theme>` is set before first paint by `THEME_SCRIPT` in
+`lib/theme.mjs` (inline in `<head>` in `layout.js`): the 外觀 preference in Settings
+(跟隨系統 / 淺色 / 深色, both viewers and admins) is stored per device in localStorage
+`theme`, and `system` (the default/unset value) follows `prefers-color-scheme`. Dark
+values live in `@media screen { :root[data-theme="dark"] { … } }` in `globals.css`, so
+printing from a dark device still gives a light page. **Every new colour needs a token
+with both a light and a dark value** — no hard-coded hex in component rules (the light
+token blocks are re-declared for `.light-scope` / `.print-stage` / `.mw-pdf-captures`,
+so aliases resolve to the light values there). Text on a solid `--ink` / `--accent` /
+`--special` fill uses `--on-fill` (those fills turn pale in dark), not `#fff`. Exports
+stay light in dark mode: `printPdf.js` adds `.light-scope` to the captured node for the
+shot (removed in its `finally`), and print-stage captures already re-declare the light
+tokens.
 
 ---
 

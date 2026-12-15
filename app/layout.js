@@ -1,6 +1,7 @@
 import "./globals.css";
 import { AuthProvider } from "./lib/auth-context";
 import PWARegister from "./components/PWARegister";
+import { THEME_SCRIPT } from "./lib/theme.mjs";
 
 export const metadata = {
   title: "聚會安排",
@@ -26,7 +27,8 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="zh-Hant">
+    <html lang="zh-Hant" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /></head>
       <body>
         <AuthProvider>{children}</AuthProvider>
         <PWARegister />
