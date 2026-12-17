@@ -17,7 +17,7 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
   const { dbUser, setDbUser } = useAuth();
   const [cong, setCong] = useState(null);
   const [mcpTokens, setMcpTokens] = useState([]);
-  const [mcpName, setMcpName] = useState('我的 Claude');
+  const [mcpName, setMcpName] = useState('我的 AI 助理');
   const [mcpUrl, setMcpUrl] = useState('');
   const [mcpError, setMcpError] = useState('');
   const canUseMcp = ['ADMIN', 'SYSADMIN'].includes(dbUser?.role) || dbUser?.canLiterature;
@@ -417,8 +417,10 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
       </div>
       </>)}
       {canUseMcp && <div className="settings-mcp">
-        <h3 className="settings-h">Claude 連線</h3>
-        <p>用 Claude 語音或文字管理書刊。把連結加到 Claude 的「自訂連接器」。</p>
+        <h3 className="settings-h">Claude／Gemini 連線</h3>
+        <p>用 Claude 或 Gemini 語音或文字管理書刊與聚會委派。建議每個 AI 各建一個連結，方便分別撤銷。</p>
+        <p>Claude：設定 → 連接器 → 新增自訂連接器，貼上連結。</p>
+        <p>Gemini：用瀏覽器開啟 gemini.google.com/customize/connectors → + Custom，貼上連結；若詢問驗證方式，選「No authentication」。對話時輸入 @ 選取此連接器。</p>
         {mcpTokens.map((item) => <div className="settings-mcp__row" key={item.id}>
           <span>{item.name} · {item.prefix}… · 建立 {new Date(item.createdAt).toLocaleDateString('zh-TW')}
             {' · '}最後使用 {item.lastUsedAt ? new Date(item.lastUsedAt).toLocaleString('zh-TW') : '尚未使用'}
@@ -432,7 +434,7 @@ export default function SettingsPage({ congSettings, setCongSettings, onReapplyS
         {mcpUrl && <div>
           <p>這個連結等同密碼，只會顯示一次，請勿分享</p>
           <div className="settings-mcp__row">
-            <input aria-label="Claude 連結" readOnly value={mcpUrl} />
+            <input aria-label="AI 連結" readOnly value={mcpUrl} />
             <button type="button" onClick={() => navigator.clipboard.writeText(mcpUrl)}>複製</button>
           </div>
         </div>}
