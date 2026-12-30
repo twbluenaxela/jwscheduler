@@ -100,3 +100,20 @@ export function familyCats(catKey) {
   const fam = FAMILY_OF.get(catKey);
   return fam ? FAMILIES[fam] : (catKey ? [catKey] : []);
 }
+
+// ── Heatmap-aligned calendar-month rules ─────────────────────────────────────
+// Matches heatmap.mjs flag markers:
+//   - Sisters (F): any 2nd assignment in the same calendar month (any category).
+//   - Brothers (M): any 2nd assignment in the same calendar month within
+//     傳道示範 / 傳道演講 / 助手 / 經文朗讀 (ministry, ministrytalk, reading).
+export const BROTHER_MONTHLY_CATS = new Set(['ministry', 'ministrytalk', 'reading']);
+
+export function countsForMonthlyFlag(gender, catKey) {
+  if (gender === 'F') return true;
+  if (gender === 'M') return BROTHER_MONTHLY_CATS.has(catKey);
+  return false;
+}
+
+export function sameCalendarMonth(a, b) {
+  return Boolean(a && b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth());
+}

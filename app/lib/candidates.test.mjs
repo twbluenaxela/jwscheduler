@@ -131,3 +131,64 @@ test('an assignment 10 days away is neither crowded nor recent in either entry p
     'the engine and the picker agree that 10 days away is not crowded',
   );
 });
+
+test('picker filters strictly to status === active', () => {
+  const people = [
+    brother('啟用甲', ['傳道與生活主席']),
+    { name: '停用乙', g: 'M', quals: ['傳道與生活主席'], status: 'inactive' },
+    { name: '待審丙', g: 'M', quals: ['傳道與生活主席'], status: 'pending' },
+  ];
+  const ranked = buildCandidates(people, 'chairman', false, 2, {});
+  assert.deepEqual(ranked.map(c => c.n), ['啟用甲']);
+});
+
+test('picker applies heatmap-aligned calendar-month demotion', () => {
+  const refJuly1 = new Date(2026, 6, 1);
+  const sister = (name, quals) => ({ name, g: 'F', quals, status: 'active' });
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範'])];
+  const weeks = [
+    { id: 1, date: '7月 30日', isoDate: '2026-07-30', treasures: [], living: [],
+      ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手' }] },
+    { id: 2, date: '6月 10日', isoDate: '2026-06-10', treasures: [], living: [],
+      ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手' }] },
+  ];
+  const hist = buildPastHistory(weeks, { 'mw1_m0_0': '甲', 'mw2_m0_0': '乙' }, [], refJuly1);
+  const ranked = buildCandidates(people, 'ministry', false, 2, hist);
+  assert.equal(ranked[0].n, '乙', 'avoid creating a July calendar-month flag for 甲');
+  assert.equal(ranked.find(c => c.n === '甲').sameMonthRepeat, true);
+  assert.equal(ranked.find(c => c.n === '乙').sameMonthRepeat, false);
+});
+
+test('picker sorts all-interval-violating pool by lowest violation ratio', () => {
+  const people = [
+    { ...brother('甲', ['傳道與生活主席']), assignmentIntervalMonths: 5 },
+    { ...brother('乙', ['傳道與生活主席']), assignmentIntervalMonths: 1 },
+  ];
+  const weeks = [
+    { id: 1, isoDate: '2026-02-16', date: '2月 16日', treasures: [], ministry: [], living: [] }, // 135d before 7/1
+    { id: 2, isoDate: '2026-06-21', date: '6月 21日', treasures: [], ministry: [], living: [] }, // 10d before 7/1
+  ];
+  const hist = buildPastHistory(weeks, { 'mw1_chairman': '甲', 'mw2_chairman': '乙' }, [], REF);
+  const ranked = buildCandidates(people, 'chairman', false, 2, hist);
+  assert.equal(ranked[0].n, '甲', '甲 ratio 15/150=0.10 beats 乙 ratio 20/30=0.67');
+});
+
+test('picker applies bounded 180-day load weighting on similarly rested candidates', () => {
+  const people = [brother('重負甲', ['傳道與生活主席']), brother('輕負乙', ['傳道與生活主席'])];
+  const weeks = [
+    { id: 1, isoDate: '2026-03-23', date: '3月 23日', treasures: [], ministry: [], living: [] }, // 100d before 7/1
+    { id: 2, isoDate: '2026-02-10', date: '2月 10日', treasures: [], ministry: [], living: [] },
+    { id: 3, isoDate: '2026-01-20', date: '1月 20日', treasures: [], ministry: [], living: [] },
+    { id: 4, isoDate: '2026-01-10', date: '1月 10日', treasures: [], ministry: [], living: [] },
+  ];
+  const assignments = {
+    'mw1_chairman': '重負甲',
+    'mw1_openPrayer': '輕負乙',
+    'mw2_chairman': '重負甲',
+    'mw3_chairman': '重負甲',
+    'mw4_chairman': '重負甲',
+  };
+  const hist = buildPastHistory(weeks, assignments, [], REF);
+  const ranked = buildCandidates(people, 'chairman', false, 2, hist);
+  assert.equal(ranked[0].n, '輕負乙', 'lighter 180-day load wins over heavier-load rival');
+});

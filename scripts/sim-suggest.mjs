@@ -10,8 +10,10 @@
  * Run from project root: node --env-file=.env <this file>
  */
 import { PrismaClient } from '@prisma/client';
-import { suggestMidweekWeek } from '/home/redna/jwscheduler/app/lib/suggest.js';
-import { partTypeOf, slotCat } from '/home/redna/jwscheduler/app/lib/partTypes.mjs';
+import { suggestMidweekWeek } from '../app/lib/suggest.js';
+import { partTypeOf, slotCat } from '../app/lib/partTypes.mjs';
+import { isMidweekSuspended } from '../app/lib/weekType.mjs';
+import { resolveRowDate, toIsoDate } from '../app/lib/cnDate.mjs';
 
 const prisma = new PrismaClient();
 
@@ -71,11 +73,20 @@ const weeks = await prisma.midweekWeek.findMany({
   orderBy: { id: 'asc' },
 });
 
-const normalPeople = people.map(p => ({ name: p.name, g: p.gender, quals: p.tags ?? [], status: p.status }));
+const normalPeople = people.map(p => ({
+  name: p.name,
+  g: p.gender,
+  quals: p.tags ?? [],
+  status: p.status,
+  appt: p.appointment ?? '',
+  assignmentNote: p.assignmentNote ?? '',
+  assignmentIntervalMonths: p.assignmentIntervalMonths ?? 0,
+}));
 
 // ── Baseline: real human-made history ─────────────────────────────────────────
 const baseline = {};
 for (const w of weeks) {
+  if (isMidweekSuspended(w)) continue;
   const partMap = new Map(w.parts.map(p => [p.partKey, p]));
   for (const a of w.assignments) {
     const m = a.slotId.match(/^mw\d+_(.+?)_([01])$/);
@@ -93,10 +104,11 @@ printDist(`基準：真人編排的歷史（${weeks.length} 週，DB 實際資�
 const ROLE_TO_CAT = { chairman: 'chairman', openPrayer: 'prayer', closePrayer: 'prayer' };
 const pastHistory = [];
 for (const w of weeks) {
+  if (isMidweekSuspended(w)) continue;
   const partMap = new Map(w.parts.map(p => [p.partKey, p]));
   for (const a of w.assignments) {
     const roleMatch = a.slotId.match(/^mw\d+_(chairman|openPrayer|closePrayer)$/);
-    if (roleMatch) { pastHistory.push({ name: a.name, cat: ROLE_TO_CAT[roleMatch[1]], date: w.date }); continue; }
+    if (roleMatch) { pastHistory.push({ name: a.name, cat: ROLE_TO_CAT[roleMatch[1]], date: w.date, isoDate: w.isoDate }); continue; }
     const partMatch = a.slotId.match(/^mw\d+_(.+?)_([01])$/);
     if (partMatch) {
       const part = partMap.get(partMatch[1]);
@@ -104,8 +116,10 @@ for (const w of weeks) {
         name: a.name,
         cat: slotCat(part, partMatch[2]),
         date: w.date,
+        isoDate: w.isoDate,
         type: part.cat === 'ministry' ? partTypeOf(part.title) : null,
         role: partMatch[2],
+        pairId: String(part.roleLabel ?? '').includes('/') ? `${w.id}_${partMatch[1]}` : null,
       });
     }
   }
@@ -133,7 +147,13 @@ const MINISTRY_MIXES = [
 
 const simDist = {};
 const slotSequence = {}; // name -> [slot labels in order] for periodicity check
+const totalLoad = {}; // name -> total simulated midweek assignments
+const monthCounts = new Map(); // `${name}|${year}-${month}` -> count matching heatmap flag rule
+const pairCounts = new Map(); // sorted pair key -> count in simulated demos
+let mixedGenderDemos = [];
+let unpairedDemoSlots = 0;
 let sistersOnTalks = [];
+const BROTHER_MONTHLY_CATS = new Set(['ministry', 'ministrytalk', 'reading']);
 
 const start = new Date(2026, 8, 2); // 9/2/2026, weekly onward
 let weekId = 1000;
@@ -141,6 +161,8 @@ let weekId = 1000;
 for (let i = 0; i < 26; i++) {
   const d = new Date(start); d.setDate(d.getDate() + i * 7);
   const dateStr = `${d.getMonth() + 1}月 ${d.getDate()}日`;
+  const isoDate = toIsoDate(d);
+  const ym = `${d.getFullYear()}-${d.getMonth() + 1}`;
   const ministryParts = MINISTRY_MIXES[i % MINISTRY_MIXES.length];
   const week = {
     id: weekId + i,
@@ -156,31 +178,54 @@ for (let i = 0; i < 26; i++) {
     ],
   };
 
-  const suggestions = suggestMidweekWeek(normalPeople, week, {}, pastHistory, dateStr);
+  const suggestions = suggestMidweekWeek(normalPeople, week, {}, pastHistory, d);
 
   // Accept everything: log to history + analytics
+  const allParts = [...week.treasures, ...week.ministry, ...week.living];
+  for (const p of week.ministry) {
+    if (!String(p.roleLabel ?? '').includes('/')) continue;
+    const s0 = suggestions[`mw${week.id}_${p.id}_0`];
+    const s1 = suggestions[`mw${week.id}_${p.id}_1`];
+    if (!s0 || !s1) { unpairedDemoSlots++; continue; }
+    const g0 = peopleByName[s0]?.gender;
+    const g1 = peopleByName[s1]?.gender;
+    if (g0 && g1 && g0 !== g1) {
+      mixedGenderDemos.push(`${isoDate} ${p.id}: ${s0}(${g0}) + ${s1}(${g1})`);
+    }
+    const pk = [s0, s1].sort().join('\u0000');
+    pairCounts.set(pk, (pairCounts.get(pk) ?? 0) + 1);
+  }
+
   for (const [slotId, name] of Object.entries(suggestions)) {
     const parts = slotId.split('_');
     const suffix = parts[1];
-    let cat;
-    if (suffix === 'chairman') cat = 'chairman';
-    else if (suffix === 'openPrayer' || suffix === 'closePrayer') cat = 'prayer';
+    let effCat = null;
+    if (suffix === 'chairman') effCat = 'chairman';
+    else if (suffix === 'openPrayer' || suffix === 'closePrayer') effCat = 'prayer';
     else {
-      const all = [...week.treasures, ...week.ministry, ...week.living];
-      const part = all.find(p => p.id === suffix);
+      const part = allParts.find(p => p.id === suffix);
       if (part) {
+        effCat = slotCat(part, parts[2]);
         pastHistory.push({
           name,
-          cat: slotCat(part, parts[2]),
+          cat: effCat,
           date: dateStr,
+          isoDate,
           type: part.cat === 'ministry' ? partTypeOf(part.title) : null,
           role: parts[2],
+          pairId: String(part.roleLabel ?? '').includes('/') ? `${week.id}_${suffix}` : null,
         });
-        cat = true; // recorded above
       }
-      cat = null;
     }
-    if (cat) pastHistory.push({ name, cat, date: dateStr });
+    if (suffix === 'chairman' || suffix === 'openPrayer' || suffix === 'closePrayer') {
+      pastHistory.push({ name, cat: effCat, date: dateStr, isoDate });
+    }
+    totalLoad[name] = (totalLoad[name] ?? 0) + 1;
+    const g = peopleByName[name]?.gender;
+    if (g === 'F' || (g === 'M' && BROTHER_MONTHLY_CATS.has(effCat))) {
+      const mk = `${name}|${ym}`;
+      monthCounts.set(mk, (monthCounts.get(mk) ?? 0) + 1);
+    }
 
     // ministry analytics
     if (['m0', 'm1', 'm2'].includes(suffix)) {
@@ -199,6 +244,31 @@ for (let i = 0; i < 26; i++) {
 }
 
 printDist('模擬：26 週全部自動接受建議（從真實歷史起步）', simDist, peopleByName);
+
+// Compute fairness summary metrics
+const loadVals = people.map(p => totalLoad[p.name] ?? 0);
+const assignedLoadVals = Object.values(totalLoad);
+const minLoad = assignedLoadVals.length ? Math.min(...assignedLoadVals) : 0;
+const maxLoad = assignedLoadVals.length ? Math.max(...assignedLoadVals) : 0;
+const meanLoad = assignedLoadVals.length ? assignedLoadVals.reduce((a, b) => a + b, 0) / assignedLoadVals.length : 0;
+const stdLoad = assignedLoadVals.length ? Math.sqrt(assignedLoadVals.reduce((s, v) => s + (v - meanLoad) ** 2, 0) / assignedLoadVals.length) : 0;
+const allMean = loadVals.length ? loadVals.reduce((a, b) => a + b, 0) / loadVals.length : 0;
+const allStd = loadVals.length ? Math.sqrt(loadVals.reduce((s, v) => s + (v - allMean) ** 2, 0) / loadVals.length) : 0;
+const monthlyFlags = [...monthCounts.values()].filter(c => c >= 2).length;
+const repeatPairs = [...pairCounts.values()].filter(c => c >= 2).reduce((s, c) => s + (c - 1), 0);
+const perpetualHelpers = Object.values(simDist).filter(d => d.roles['學生'] === 0 && d.roles['助手'] >= 3).length;
+
+console.log('\n=== 公平性與規則指標摘要（26 週模擬）===');
+console.log(`LOAD_ASSIGNED: count=${assignedLoadVals.length}, min=${minLoad}, max=${maxLoad}, mean=${meanLoad.toFixed(2)}, stddev=${stdLoad.toFixed(2)}`);
+console.log(`LOAD_ALL_ACTIVE: count=${loadVals.length}, min=${Math.min(...loadVals)}, max=${Math.max(...loadVals)}, mean=${allMean.toFixed(2)}, stddev=${allStd.toFixed(2)}`);
+console.log(`HEATMAP_MONTHLY_FLAGS: ${monthlyFlags}`);
+console.log(`MIXED_GENDER_DEMOS: ${mixedGenderDemos.length}`);
+console.log(`UNPAIRED_DEMO_SLOTS: ${unpairedDemoSlots}`);
+console.log(`PAIR_REPEATS: ${repeatPairs}`);
+console.log(`PERPETUAL_HELPERS (>=3 助手, 0 學生): ${perpetualHelpers}`);
+if (mixedGenderDemos.length) {
+  console.log('混性別示範:', mixedGenderDemos.join('; '));
+}
 
 console.log('\n=== 姊妹被排到「演講」類節目（S-38 規定演講只能由弟兄擔任）===');
 if (sistersOnTalks.length === 0) console.log('（無）');

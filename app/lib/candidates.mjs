@@ -10,17 +10,58 @@
 // partTypes.mjs and are imported by both files rather than spelled out here.
 import { CATS } from '../data/index.js';
 import { pairingSummary } from './pairHistory.mjs';
-import { familyCats, CROWD_WINDOW_DAYS } from './partTypes.mjs';
+import {
+  familyCats,
+  CROWD_WINDOW_DAYS,
+  BROTHER_MONTHLY_CATS,
+  countsForMonthlyFlag,
+} from './partTypes.mjs';
 import { pioneerBonus } from './appointments.mjs';
-import { ASSIGNMENT_INTERVAL_WEIGHT, assignmentIntervalInfo } from './assignmentPreferences.mjs';
+import {
+  ASSIGNMENT_INTERVAL_WEIGHT,
+  assignmentIntervalInfo,
+  compareIntervalViolation,
+} from './assignmentPreferences.mjs';
+
+const WEEKEND_CAT_KEYS = new Set(['publictalk', 'weekendchair', 'wt', 'wtread']);
+
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
 export function buildCandidates(people, catKey, jitter, spread, pastHistory, pair) {
   const c = CATS[catKey];
   if (!c || !people?.length) return [];
   const sibCats = familyCats(catKey);
-  return people
-    .filter(p => p.status !== 'inactive' && p.quals.includes(c.tag) && (c.g === 'any' || p.g === c.g))
-    .map(p => {
+  const isWeekend = WEEKEND_CAT_KEYS.has(catKey);
+  const meetingTags = Object.entries(CATS)
+    .filter(([k]) => WEEKEND_CAT_KEYS.has(k) === isWeekend)
+    .map(([, v]) => v.tag);
+  const brotherMonthlyTags = [...BROTHER_MONTHLY_CATS]
+    .map(k => CATS[k]?.tag)
+    .filter(Boolean);
+
+  const eligible = people.filter(
+    p => p.status === 'active' && (p.quals ?? []).includes(c.tag) && (c.g === 'any' || p.g === c.g)
+  );
+  if (!eligible.length) return [];
+
+  // Compute pool-relative 180-day load medians (strictly within the same
+  // meeting type: midweek and weekend stay separate).
+  const catLoads = eligible.map(p =>
+    sibCats.reduce((sum, fc) => sum + (pastHistory?.[p.name]?.[CATS[fc]?.tag]?.halfYearCount ?? 0), 0)
+  );
+  const meetingLoads = eligible.map(p =>
+    meetingTags.reduce((sum, tag) => sum + (pastHistory?.[p.name]?.[tag]?.halfYearCount ?? 0), 0)
+  );
+  const medCatLoad = median(catLoads);
+  const medMeetingLoad = median(meetingLoads);
+
+  return eligible
+    .map((p, idx) => {
       const entry = pastHistory?.[p.name]?.[c.tag];
       // daysSince/daysUntil are precomputed relative to the slot's date in
       // buildPastHistory. The weight uses the BIDIRECTIONAL gap: someone
@@ -29,6 +70,8 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
       const d = entry?.daysSince ?? null;
       const u = entry?.daysUntil ?? null;
       const load = entry?.halfYearCount ?? 0;
+      const catLoad = catLoads[idx];
+      const meetingLoad = meetingLoads[idx];
       // FAMILY recency (partTypes.mjs): for 用心準備傳道工作 and 朗讀 cats the
       // sibling cat's turns count too, so a brother who read at 研經班 six weeks
       // ago is not offered as "從未擔任此項" for 經文朗讀. This must match the
@@ -49,11 +92,26 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
           if (g != null && (anyGap === null || g < anyGap)) anyGap = g;
         }
       }
+      // Heatmap-aligned calendar-month repeat: sisters on any 2nd part in the
+      // same calendar month; brothers on any 2nd part in ministry / ministrytalk /
+      // reading in the same calendar month. Demotion, never an exclusion.
+      let sameMonthRepeat = false;
+      if (p.g === 'F') {
+        sameMonthRepeat = Object.values(pastHistory?.[p.name] ?? {}).some(e => (e.sameMonthCount ?? 0) > 0);
+      } else if (p.g === 'M' && countsForMonthlyFlag('M', catKey)) {
+        sameMonthRepeat = brotherMonthlyTags.some(tag => (pastHistory?.[p.name]?.[tag]?.sameMonthCount ?? 0) > 0);
+      }
       // Same 先驅 nudge the ✦ engine applies (appointments.mjs), in the same
       // unit (days of gap) and before the weight curve, so the two entry points
       // to this decision keep ranking on one rule.
       const gap = Math.min(d ?? 9999, u ?? 9999, famGap ?? 9999) + pioneerBonus(p);
       let w = Math.pow(gap, spread);
+      // Bounded load-balance adjustment relative to the pool median so low-load
+      // members catch up and multi-qualified brothers aren't overworked, while
+      // keeping rest gap dominant and preserving pioneerBonus.
+      const loadScore = (catLoad - medCatLoad) * 0.08 + (meetingLoad - medMeetingLoad) * 0.04;
+      const loadClamped = Math.max(-0.25, Math.min(0.6, loadScore));
+      w *= 1 / (1 + loadClamped);
       // The crowd window is shared with the ✦ engine (partTypes.mjs): an
       // assignment 10 days away is neither "recent" nor "busy nearby" in either
       // entry point, and nothing here may disagree with suggest.js about it.
@@ -62,6 +120,7 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
       const busyNearby = !recent && !soon && anyGap !== null && anyGap < CROWD_WINDOW_DAYS;
       if (recent || soon) w *= 0.1;
       else if (busyNearby) w *= 0.3;
+      if (sameMonthRepeat) w *= 0.15;
       // Personal cadence is global across assignment categories. It is a strong
       // demotion, not an exclusion, so a small pool can still fill the slot.
       const interval = assignmentIntervalInfo(p, anyGap);
@@ -89,6 +148,7 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
         recent,
         soon,
         busyNearby,
+        sameMonthRepeat,
         load,
         paired,
         viaFamily,
@@ -97,6 +157,6 @@ export function buildCandidates(people, catKey, jitter, spread, pastHistory, pai
       };
     })
     .sort((a, b) => (
-      Number(Boolean(a.interval)) - Number(Boolean(b.interval)) || b.w - a.w
+      compareIntervalViolation(a.interval, b.interval) || b.w - a.w
     ));
 }
