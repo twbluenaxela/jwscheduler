@@ -8,7 +8,7 @@
 import { resolveRowDate } from './cnDate.mjs';
 import { parseMidweekSlotId, buildMidweekSlotId } from './slotId.mjs';
 
-export const PAIR_REPEAT_WINDOW_DAYS = 180;
+export const PAIR_REPEAT_WINDOW_DAYS = 365;
 
 // Order-independent key: 甲+乙 and 乙+甲 are the same pairing. The separator is
 // a NUL, which cannot occur in a name (unlike '+' or '|').

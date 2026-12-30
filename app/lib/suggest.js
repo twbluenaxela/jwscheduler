@@ -271,7 +271,7 @@ function pickOne(ranked, used) {
 // one. Pair variety is a TIEBREAK inside this band of fairness, not a rule that
 // outranks rest: a sister rested 200 days with one past pairing must beat a
 // sister rested 5 days who has never paired.
-const PAIR_GAP_TOLERANCE_DAYS = 28;
+const PAIR_GAP_TOLERANCE_DAYS = 56;
 
 // Fairness-first pick with part-type rotation and strict same-gender support.
 // - strictG: S-38 hard gender filter for 傳道示範 demos (never falls back to
