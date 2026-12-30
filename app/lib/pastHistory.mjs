@@ -18,9 +18,10 @@
 //   upcomingCount: number } } }
 
 import { CATS } from '../data/index.js';
-import { slotCat } from './partTypes.mjs';
+import { slotCat, sameCalendarMonth } from './partTypes.mjs';
 import { parseCnDate as parseDate, resolveRowDate } from './cnDate.mjs';
 import { parseMidweekSlotId } from './slotId.mjs';
+import { isMidweekSuspended } from './weekType.mjs';
 
 // Returns the meeting date for the slot being assigned.
 // Falls back to today if the slot's week/row can't be found.
@@ -53,6 +54,7 @@ export function buildPastHistory(midweekWeeks, assignments, weekendRows, refDate
 
   const weekDateMap = {};
   for (const w of midweekWeeks) {
+    if (isMidweekSuspended(w)) continue;
     const d = resolveRowDate(w, ref);
     if (d) weekDateMap[w.id] = d;
   }
@@ -66,9 +68,18 @@ export function buildPastHistory(midweekWeeks, assignments, weekendRows, refDate
     if (!name || !tag || !date || +date === +ref) return;
     if (!hist[name]) hist[name] = {};
     if (!hist[name][tag]) {
-      hist[name][tag] = { lastDate: null, halfYearCount: 0, nextDate: null, upcomingCount: 0 };
+      hist[name][tag] = {
+        lastDate: null,
+        halfYearCount: 0,
+        nextDate: null,
+        upcomingCount: 0,
+        sameMonthCount: 0,
+      };
     }
     const entry = hist[name][tag];
+    if (sameCalendarMonth(date, ref)) {
+      entry.sameMonthCount++;
+    }
     if (date < ref) {
       if (!entry.lastDate || date > entry.lastDate) entry.lastDate = date;
       if (date >= halfYearAgo) entry.halfYearCount++;
@@ -114,6 +125,7 @@ export function buildPastHistory(midweekWeeks, assignments, weekendRows, refDate
     read:    CATS.wtread?.tag,
   };
   for (const row of weekendRows) {
+    if (row.type === 'event' || row.type === 'suspended') continue;
     const d = resolveRowDate(row, ref);
     if (!d) continue;
     for (const [field, tag] of Object.entries(weTagMap)) {

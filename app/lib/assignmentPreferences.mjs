@@ -26,3 +26,16 @@ export function assignmentIntervalInfo(person, nearestGapDays) {
     daysRemaining: targetDays - nearestGapDays,
   };
 }
+
+// Comparator for sorting by personal interval compliance: outside-interval
+// candidates always come first; when both are inside their interval (e.g. a
+// small pool where everyone is violating), prefer the lowest violation ratio
+// (daysRemaining / targetDays), then fewer daysRemaining.
+export function compareIntervalViolation(a, b) {
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  const ra = a.targetDays > 0 ? a.daysRemaining / a.targetDays : 1;
+  const rb = b.targetDays > 0 ? b.daysRemaining / b.targetDays : 1;
+  return (ra - rb) || (a.daysRemaining - b.daysRemaining);
+}

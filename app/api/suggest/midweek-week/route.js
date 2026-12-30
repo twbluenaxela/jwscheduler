@@ -5,6 +5,7 @@ import { verifyIdToken } from '../../../lib/firebase-admin';
 import db from '../../../lib/db';
 import { suggestMidweekWeek } from '../../../lib/suggest';
 import { buildSuggestPastHistory } from '../../../lib/suggestHistory.mjs';
+import { isMidweekSuspended } from '../../../lib/weekType.mjs';
 
 export async function POST(request) {
   try {
@@ -46,13 +47,16 @@ export async function POST(request) {
     const week = { id: targetWeek.id, ...sections };
 
     // Build pastHistory: [{ name, cat, date, type, role, pairId }]
-    const pastHistory = buildSuggestPastHistory(historyWeeks);
+    // Cancelled weeks (大會 / 暫停) did not happen and must not count as history.
+    const activeHistoryWeeks = historyWeeks.filter(w => !isMidweekSuspended(w));
+    const pastHistory = buildSuggestPastHistory(activeHistoryWeeks);
 
     const normalPeople = people.map(p => ({
       name: p.name,
       g: p.gender,
       quals: p.tags ?? [],
       status: p.status,
+      appt: p.appointment ?? '',
       assignmentNote: p.assignmentNote ?? '',
       assignmentIntervalMonths: p.assignmentIntervalMonths ?? 0,
     }));
@@ -75,7 +79,7 @@ export async function POST(request) {
       week,
       existingAssignments,
       pastHistory,
-      targetWeek.date,
+      targetWeek.isoDate || targetWeek.date,
       allHistory,
     );
     return NextResponse.json({ suggestions });

@@ -341,8 +341,8 @@ test('monthly demotion outranks a merely-crowded rival (ministry)', () => {
   };
   const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範'])];
   const history = [
-    { name: '甲', cat: 'ministry', date: '6月 11日', type: '初次交談', role: '0' }, // 20 days before REF
-    { name: '乙', cat: 'prayer',   date: '7月 4日' },                                // 3 days after REF
+    { name: '甲', cat: 'ministry', date: '6月 11日', type: '初次交談', role: '0' }, // 20 days before REF (June)
+    { name: '乙', cat: 'prayer',   date: '6月 28日' },                                // 3 days before REF (June — same month check is separate)
   ];
   const res = suggestMidweekWeek(people, week, {}, history, REF);
   assert.equal(res['mw30_m0_0'], '乙', '甲 practised 20 days ago — inside the month');
@@ -612,9 +612,9 @@ test('pair variety does not beat rest: a 200-day-rested repeat wins over a 5-day
     { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
     { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
     { name: '丙', cat: 'ministry', isoDate: isoFromRef(-5), type: '初次交談', role: '0' },
-    // 乙 also has a prayer part 5 days out, so BOTH candidates are crowded and
-    // the ±7-day crowd rule cannot decide this — only rest vs pairing can.
-    { name: '乙', cat: 'prayer', isoDate: isoFromRef(5) },
+    // 乙 also has a prayer part 5 days out (June — different calendar month from
+    // July REF so the test isolates ±7d crowding vs rest, not a heatmap red flag).
+    { name: '乙', cat: 'prayer', isoDate: isoFromRef(-5) },
   ];
   const res = suggestMidweekWeek(people, demoWeek(40), { 'mw40_m0_0': '甲' }, history, REF);
   assert.equal(res['mw40_m0_1'], '乙', '200 days of rest outranks a fresh pairing with 甲');
@@ -729,5 +729,180 @@ test('ties rotate across weeks instead of always following list order', () => {
     winners.add(suggestMidweekWeek(people, emptyWeek, {}, [], d)['mw1_chairman']);
   }
   assert.ok(winners.size >= 2, `expected more than one winner across 8 weeks, got ${[...winners]}`);
+});
+
+// ── Strict S-38 no mixed-gender pairs ────────────────────────────────────────
+
+test('S-38 strict: helper slot stays empty when only opposite gender is available (student filled)', () => {
+  const people = [
+    sister('姊妹甲', ['傳道示範']),
+    brother('弟兄乙', ['傳道示範']),
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(50), { 'mw50_m0_0': '姊妹甲' }, [], REF);
+  assert.equal(res['mw50_m0_1'], undefined, 'never fall back to a brother for a sister student');
+});
+
+test('S-38 strict: student slot stays empty when only opposite gender is available (helper filled)', () => {
+  const people = [
+    sister('姊妹甲', ['傳道示範']),
+    brother('弟兄乙', ['傳道示範']),
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(51), { 'mw51_m0_1': '姊妹甲' }, [], REF);
+  assert.equal(res['mw51_m0_0'], undefined, 'never fall back to a brother for a sister helper');
+});
+
+test('S-38 strict: both empty picks a gender with an available same-gender helper', () => {
+  // 姊妹甲 is longest-rested (never served) but has no other sister. 弟兄乙/丙
+  // served recently, yet form a valid same-gender pair → engine picks 乙 + 丙.
+  const people = [
+    sister('姊妹甲', ['傳道示範']),
+    brother('弟兄乙', ['傳道示範']),
+    brother('弟兄丙', ['傳道示範']),
+  ];
+  const history = [
+    { name: '弟兄乙', cat: 'ministry', isoDate: isoFromRef(-60), role: '0' },
+    { name: '弟兄丙', cat: 'ministry', isoDate: isoFromRef(-60), role: '1' },
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(52), {}, history, REF);
+  const g0 = people.find(p => p.name === res['mw52_m0_0'])?.g;
+  const g1 = people.find(p => p.name === res['mw52_m0_1'])?.g;
+  assert.equal(g0, 'M');
+  assert.equal(g1, 'M');
+  assert.notEqual(res['mw52_m0_0'], res['mw52_m0_1']);
+});
+
+test('S-38 strict: when zero same-gender pairs exist, unpaired helper slot stays empty', () => {
+  const people = [
+    sister('姊妹甲', ['傳道示範']),
+    brother('弟兄乙', ['傳道示範']),
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(53), {}, [], REF);
+  assert.ok(res['mw53_m0_0'], 'student slot may fill');
+  assert.equal(res['mw53_m0_1'], undefined, 'unpaired helper slot must stay empty (no mixed pair)');
+});
+
+// ── Weekend existing-slot bug fix & dynamic MRV ──────────────────────────────
+
+test('suggestWeekendRow skips already-filled existing slots without burning brothers into used', () => {
+  // 甲 is the ONLY brother qualified for wt AND is also the best-rested for read.
+  // Because `wt` is already filled (with another name), skipping it keeps 甲 free for read.
+  const people = [
+    brother('甲', ['守望台主持人', '守望台朗讀']),
+    brother('乙', ['守望台朗讀']),
+  ];
+  const historyRows = [
+    { date: '6/24', speaker: '', chair: '', wt: '', read: '乙' },
+    { date: '5/1',  speaker: '', chair: '', wt: '', read: '甲' },
+  ];
+  const res = suggestWeekendRow(people, historyRows, { wt: '外部主持' }, REF);
+  assert.equal(res.wt, null, 'already-filled wt slot returns null without re-suggesting');
+  assert.equal(res.read, '甲', '甲 must not be burned by the already-filled wt slot');
+});
+
+test('dynamic MRV in suggestWeekendRow picks the tightest remaining pool first', () => {
+  // 丙 alone qualifies for read, and also qualifies for speaker/chair/wt.
+  // Dynamic MRV must reserve 丙 for read instead of spending him on speaker.
+  const people = [
+    brother('甲', ['公眾演講', '週末聚會主席']),
+    brother('乙', ['公眾演講', '週末聚會主席']),
+    brother('丙', ['公眾演講', '週末聚會主席', '守望台朗讀']),
+  ];
+  const res = suggestWeekendRow(people, [], {}, REF);
+  assert.equal(res.read, '丙');
+});
+
+// ── Heatmap-aligned calendar-month demotion ──────────────────────────────────
+
+test('calendar-month demotion: sister with a turn 29 days later in the same month yields to a free sister', () => {
+  // REF = July 1, 2026. 甲 has a part on July 30 (29 days away — OUTSIDE the
+  // 28-day window, INSIDE the July calendar month). 乙 served June 10 (21 days
+  // ago, June — no July red flag!). Avoid the July red flag → pick 乙.
+  const refJuly1 = new Date(2026, 6, 1);
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範'])];
+  const history = [
+    { name: '甲', cat: 'ministry', isoDate: '2026-07-30', type: '初次交談', role: '0' },
+    { name: '乙', cat: 'ministry', isoDate: '2026-06-10', type: '初次交談', role: '0' },
+  ];
+  const res = suggestMidweekWeek(people, demoWeek(60), {}, history, refJuly1);
+  assert.equal(res['mw60_m0_0'], '乙', 'avoid creating a July calendar-month flag for 甲');
+});
+
+test('calendar-month demotion: brother with reading in July yields for ministrytalk in July', () => {
+  const refJuly30 = new Date(2026, 6, 30);
+  const week = {
+    id: 61, treasures: [], living: [],
+    ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生', title: '演講' }],
+  };
+  const people = [
+    brother('甲', ['傳道演講', '經文朗讀']),
+    brother('乙', ['傳道演講']),
+  ];
+  const history = [
+    { name: '甲', cat: 'reading', isoDate: '2026-07-01' },      // July, 29 days ago (outside 28d)
+    { name: '乙', cat: 'ministrytalk', isoDate: '2026-06-15' }, // June, 45d ago
+  ];
+  const res = suggestMidweekWeek(people, week, {}, history, refJuly30);
+  assert.equal(res['mw61_m0_0'], '乙', 'brother already has a July reading part — avoid heatmap red flag');
+});
+
+// ── Personal interval fallback & perpetual-helper balance ────────────────────
+
+test('personal interval fallback sorts by lowest violation ratio when everyone is inside interval', () => {
+  // 甲: 5-month (150d) interval, served 135d ago → daysRemaining=15, ratio=0.10.
+  // 乙: 1-month (30d) interval, served 10d ago → daysRemaining=20, ratio=0.67.
+  // Flat boolean treated them equally; violation ratio must pick 甲.
+  const people = [
+    { ...brother('甲', ['傳道與生活主席']), assignmentIntervalMonths: 5 },
+    { ...brother('乙', ['傳道與生活主席']), assignmentIntervalMonths: 1 },
+  ];
+  const history = [
+    { name: '甲', cat: 'chairman', isoDate: isoFromRef(-135) },
+    { name: '乙', cat: 'chairman', isoDate: isoFromRef(-10) },
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, history, REF, history);
+  assert.equal(res['mw1_chairman'], '甲', 'lowest violation ratio wins when all are inside interval');
+});
+
+test('perpetual helper balance: inside ROTATE_GAP_TOLERANCE_DAYS, 0-student-turn sister gets 學生 slot', () => {
+  const week = {
+    id: 62, treasures: [], living: [],
+    ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手', title: '初次交談' }],
+  };
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範'])];
+  // Both last practised 42 days ago (same gap), both have never done 初次交談 as 學生.
+  // 甲 was 學生 twice (on 再次交談); 乙 was only 助手 twice (0 學生 turns).
+  const history = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-42), type: '再次交談', role: '0' },
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-80), type: '再次交談', role: '0' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-42), type: '再次交談', role: '1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-80), type: '再次交談', role: '1' },
+  ];
+  const res = suggestMidweekWeek(people, week, {}, history, REF);
+  assert.equal(res['mw62_m0_0'], '乙', 'sister with 0 recent student turns gets the student slot');
+  assert.equal(res['mw62_m0_1'], '甲');
+});
+
+test('midweek and weekend remain separate: weekend history does not crowd midweek picks (only personal interval)', () => {
+  const people = [brother('甲', ['傳道與生活主席']), brother('乙', ['傳道與生活主席'])];
+  const midweekHistory = [
+    { name: '乙', cat: 'chairman', isoDate: isoFromRef(-20) },
+  ];
+  // 甲 has a weekend assignment 3 days later, passed ONLY via allHistory (not pastHistory).
+  const allHistory = [
+    ...midweekHistory,
+    { name: '甲', isoDate: isoFromRef(3) },
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, midweekHistory, REF, allHistory);
+  assert.equal(res['mw1_chairman'], '甲', 'weekend duty must not crowd a midweek slot when no personal interval is set');
+});
+
+test('active-only filtering: non-active status values are excluded', () => {
+  const people = [
+    { name: '停用甲', g: 'M', quals: ['傳道與生活主席'], status: 'inactive' },
+    { name: '待審乙', g: 'M', quals: ['傳道與生活主席'], status: 'pending' },
+    brother('啟用丙', ['傳道與生活主席']),
+  ];
+  const res = suggestMidweekWeek(people, emptyWeek, {}, [], REF);
+  assert.equal(res['mw1_chairman'], '啟用丙');
 });
 

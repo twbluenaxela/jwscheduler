@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assignmentIntervalInfo,
+  compareIntervalViolation,
   normalizeAssignmentIntervalMonths,
 } from './assignmentPreferences.mjs';
 
@@ -19,4 +20,14 @@ test('reports when a person is still inside their preferred interval', () => {
   );
   assert.equal(assignmentIntervalInfo({ assignmentIntervalMonths: 5 }, 150), null);
   assert.equal(assignmentIntervalInfo({ assignmentIntervalMonths: 0 }, 1), null);
+});
+
+test('compareIntervalViolation orders outside first, then lowest violation ratio, then daysRemaining', () => {
+  const lowRatio = assignmentIntervalInfo({ assignmentIntervalMonths: 5 }, 135); // 15/150 = 0.10
+  const highRatio = assignmentIntervalInfo({ assignmentIntervalMonths: 1 }, 10); // 20/30 = 0.67
+  const sameRatioFewerDays = assignmentIntervalInfo({ assignmentIntervalMonths: 1 }, 15); // 15/30 = 0.50
+  const sameRatioMoreDays = assignmentIntervalInfo({ assignmentIntervalMonths: 2 }, 30); // 30/60 = 0.50
+  assert.ok(compareIntervalViolation(null, lowRatio) < 0);
+  assert.ok(compareIntervalViolation(lowRatio, highRatio) < 0);
+  assert.ok(compareIntervalViolation(sameRatioFewerDays, sameRatioMoreDays) < 0);
 });

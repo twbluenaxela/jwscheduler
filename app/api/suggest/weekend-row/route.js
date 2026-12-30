@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { verifyIdToken } from '../../../lib/firebase-admin';
 import db from '../../../lib/db';
 import { suggestWeekendRow } from '../../../lib/suggest';
+import { isMidweekSuspended } from '../../../lib/weekType.mjs';
 
 export async function POST(request) {
   try {
@@ -15,7 +16,7 @@ export async function POST(request) {
     const existing = body.existing ?? {};
     // Row's meeting date — the engine measures its bidirectional recency gap
     // from here (all rows are passed, so future bookings count against people).
-    const refDate = body.date || new Date();
+    const refDate = body.isoDate || body.date || new Date();
 
     const [people, pastRows, midweekWeeks] = await Promise.all([
       db.person.findMany({ where: { congregationId: user.congregationId, status: 'active' } }),
@@ -28,6 +29,7 @@ export async function POST(request) {
         select: {
           date: true,
           isoDate: true,
+          type: true,
           assignments: { select: { name: true } },
         },
       }),
@@ -38,6 +40,7 @@ export async function POST(request) {
       g: p.gender,
       quals: p.tags ?? [],
       status: p.status,
+      appt: p.appointment ?? '',
       assignmentNote: p.assignmentNote ?? '',
       assignmentIntervalMonths: p.assignmentIntervalMonths ?? 0,
     }));
@@ -49,6 +52,7 @@ export async function POST(request) {
       }
     }
     for (const week of midweekWeeks) {
+      if (isMidweekSuspended(week)) continue;
       for (const assignment of week.assignments) {
         if (assignment.name) {
           allHistory.push({ name: assignment.name, date: week.date, isoDate: week.isoDate });

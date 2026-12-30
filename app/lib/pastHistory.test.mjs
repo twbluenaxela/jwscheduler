@@ -200,3 +200,49 @@ test('slotRefDate resolves an added part slot to the week date', () => {
   const week = { id: 10, date: '6月 3日', parts: [] };
   assert.deepEqual(slotRefDate(`mw10_${key}_0`, [week], []), new Date(2026, 5, 3));
 });
+
+test('excludes suspended/assembly midweek weeks and event/suspended weekend rows', () => {
+  const weeks = [
+    { id: 20, date: '6月 10日', type: 'suspended', parts: [] },
+    { id: 21, date: '6月 17日', type: 'assembly', parts: [] },
+    { id: 22, date: '6月 24日', type: 'normal', parts: [] },
+  ];
+  const weekendRows = [
+    { _id: 1, date: '6/14', type: 'event', speaker: '甲' },
+    { _id: 2, date: '6/21', type: 'suspended', speaker: '乙' },
+    { _id: 3, date: '6/28', type: 'normal', speaker: '丙' },
+  ];
+  const hist = buildPastHistory(
+    weeks,
+    { 'mw20_chairman': '甲', 'mw21_chairman': '乙', 'mw22_chairman': '丙' },
+    weekendRows,
+    REF,
+  );
+  assert.equal(hist['甲'], undefined);
+  assert.equal(hist['乙'], undefined);
+  assert.equal(hist['丙']['傳道與生活主席'].halfYearCount, 1);
+  assert.equal(hist['丙']['公眾演講'].halfYearCount, 1);
+});
+
+test('tracks sameMonthCount in the same calendar month as refDate', () => {
+  const refJuly15 = new Date(2026, 6, 15);
+  const weeks = [
+    { id: 30, isoDate: '2026-07-01', date: '7月 1日', parts: [] },  // same month, past
+    { id: 31, isoDate: '2026-07-15', date: '7月 15日', parts: [] }, // refDate itself — excluded
+    { id: 32, isoDate: '2026-07-29', date: '7月 29日', parts: [] }, // same month, future
+    { id: 33, isoDate: '2026-06-24', date: '6月 24日', parts: [] }, // previous month
+  ];
+  const hist = buildPastHistory(
+    weeks,
+    {
+      'mw30_chairman': '甲',
+      'mw31_chairman': '甲',
+      'mw32_chairman': '甲',
+      'mw33_chairman': '乙',
+    },
+    [],
+    refJuly15,
+  );
+  assert.equal(hist['甲']['傳道與生活主席'].sameMonthCount, 2);
+  assert.equal(hist['乙']['傳道與生活主席'].sameMonthCount, 0);
+});
