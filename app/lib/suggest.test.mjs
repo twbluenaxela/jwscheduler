@@ -407,13 +407,13 @@ test('an older pairing still counts when balancing all-time pair distribution', 
   };
   const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
   const history = [
-    // 甲 + 乙 served together on 12月 31日 — 183 days from REF, just outside the
-    // 180-day window (the ±6-month year inference caps how far a date can land).
+    // 甲 + 乙 served together 400 days ago — outside the 365-day repeat window,
+    // so only the all-time pairing count is at stake.
     // 乙 also practised alone on 5月 2日, so he and 丙 are EQUALLY rested (60
     // days) and the rest tolerance (PAIR_GAP_TOLERANCE_DAYS) cannot decide: only
     // the all-time pairing count can, which is what this pins.
-    { name: '甲', cat: 'ministry', date: '12月 31日', type: '初次交談', role: '0', pairId: 'w1_m0' },
-    { name: '乙', cat: 'ministry', date: '12月 31日', type: '初次交談', role: '1', pairId: 'w1_m0' },
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-400), type: '初次交談', role: '0', pairId: 'w1_m0' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-400), type: '初次交談', role: '1', pairId: 'w1_m0' },
     { name: '乙', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '0' },
     { name: '丙', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '0', pairId: 'w9_m1' },
     { name: '丁', cat: 'ministry', date: '5月 2日', type: '初次交談', role: '1', pairId: 'w9_m1' },
@@ -602,22 +602,53 @@ const demoWeek = (id) => ({
   ministry: [{ id: 'm0', cat: 'ministry', roleLabel: '學生/助手', title: '初次交談 — 向住戶作見證' }],
 });
 
-test('pair variety does not beat rest: a 200-day-rested repeat wins over a 5-day-rested first-timer', () => {
-  // 乙 served with 甲 once, 200 days ago — outside the 180-day repeat window, so
-  // only the all-time pairing count is at stake. 丙 practised 5 days ago, so he
-  // is far less rested. Old engine: 丙 (0 pairings) beat 乙 (1 pairing). Pair
-  // variety is now a tiebreak only inside the ±28-day rest band, so 乙 wins.
+test('pair variety does not beat rest: a 400-day-rested repeat wins over a 5-day-rested first-timer', () => {
+  // 乙 served with 甲 once, 400 days ago — outside the 365-day repeat window, so
+  // only the all-time pairing count is at stake. 丙 practised 5 days ago, so she
+  // is far less rested. Pair variety is a tiebreak only inside the 56-day rest
+  // band, so 乙 wins.
   const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
   const history = [
-    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
-    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-400), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-400), type: '初次交談', role: '1', pairId: 'p1' },
     { name: '丙', cat: 'ministry', isoDate: isoFromRef(-5), type: '初次交談', role: '0' },
     // 乙 also has a prayer part 5 days out (June — different calendar month from
     // July REF so the test isolates ±7d crowding vs rest, not a heatmap red flag).
     { name: '乙', cat: 'prayer', isoDate: isoFromRef(-5) },
   ];
   const res = suggestMidweekWeek(people, demoWeek(40), { 'mw40_m0_0': '甲' }, history, REF);
-  assert.equal(res['mw40_m0_1'], '乙', '200 days of rest outranks a fresh pairing with 甲');
+  assert.equal(res['mw40_m0_1'], '乙', '400 days of rest outranks a fresh pairing with 甲');
+});
+
+test('PAIR_GAP_TOLERANCE_DAYS boundary (56d): reaches 55d for fresh partner, stops at 57d', () => {
+  const people = [sister('甲', ['傳道示範']), sister('乙', ['傳道示範']), sister('丙', ['傳道示範'])];
+  // 乙 and 丙 both have gap > 28d and no calendar-month flag (REF = July 1, both
+  // served before June). 乙 paired with 甲 200 days ago (inside 365d window).
+  // Case 1: 乙 gap 120d, 丙 gap 65d (55d apart <= 56d tolerance) → picks fresh 丙.
+  const within = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-120), type: '初次交談', role: '1' },
+    { name: '丙', cat: 'ministry', isoDate: isoFromRef(-65), type: '初次交談', role: '1' },
+  ];
+  assert.equal(
+    suggestMidweekWeek(people, demoWeek(43), { 'mw43_m0_0': '甲' }, within, REF)['mw43_m0_1'],
+    '丙',
+    '55 days apart is inside the 56-day pair tolerance → fresh partner wins',
+  );
+
+  // Case 2: 乙 gap 120d, 丙 gap 63d (57d apart > 56d tolerance) → keeps better-rested 乙.
+  const beyond = [
+    { name: '甲', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '0', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-200), type: '初次交談', role: '1', pairId: 'p1' },
+    { name: '乙', cat: 'ministry', isoDate: isoFromRef(-120), type: '初次交談', role: '1' },
+    { name: '丙', cat: 'ministry', isoDate: isoFromRef(-63), type: '初次交談', role: '1' },
+  ];
+  assert.equal(
+    suggestMidweekWeek(people, demoWeek(44), { 'mw44_m0_0': '甲' }, beyond, REF)['mw44_m0_1'],
+    '乙',
+    '57 days apart exceeds the 56-day pair tolerance → rest wins',
+  );
 });
 
 test('among two equally rested candidates the never-paired one still wins', () => {

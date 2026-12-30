@@ -24,7 +24,7 @@ test('recentPairing finds a pairing inside the window, either direction', () => 
 
 test('recentPairing ignores a pairing outside the window and on refDate itself', () => {
   const idx = buildPairIndex([
-    { a: '\u7532', b: '\u4e59', date: d(2025, 1, 1) },  // way outside 180 days
+    { a: '\u7532', b: '\u4e59', date: d(2025, 1, 1) },  // way outside 365 days
     { a: '\u4e19', b: '\u4e01', date: REF },            // the assignment being edited
   ]);
   assert.equal(recentPairing(idx, '\u7532', '\u4e59', REF), null);
@@ -157,8 +157,8 @@ test('findRepeatPairs flags a repeat inside the window, earliest first, and says
 });
 
 test('findRepeatPairs ignores a repeat just outside the window', () => {
-  // 2025-01-01 + 181 days = 2025-07-01, one day past PAIR_REPEAT_WINDOW_DAYS.
-  const weeks = [weekOf(1, '2025-01-01'), weekOf(2, '2025-07-01')];
+  // 2025-01-01 + 366 days = 2026-01-02, one day past PAIR_REPEAT_WINDOW_DAYS.
+  const weeks = [weekOf(1, '2025-01-01'), weekOf(2, '2026-01-02')];
   const assignments = { mw1_m0_0: '甲', mw1_m0_1: '乙', mw2_m0_0: '甲', mw2_m0_1: '乙' };
   assert.deepEqual(findRepeatPairs(weeks, assignments), []);
   assert.equal(findRepeatPairs(weeks, assignments, ['ministry'], PAIR_REPEAT_WINDOW_DAYS + 1).length, 2);

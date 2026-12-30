@@ -191,7 +191,7 @@ app/
                          **學生／助手 pair variety**: history entries carrying a `pairId`
                          (weekId+partKey) let the engine recover who served WITH whom; when
                          filling either half of a 傳道示範 demo, anyone paired with the
-                         counterpart inside `PAIR_REPEAT_WINDOW_DAYS` (180) is demoted —
+                         counterpart inside `PAIR_REPEAT_WINDOW_DAYS` (365) is demoted —
                          applied AFTER the crowd/monthly filter, because spreading LOAD
                          outranks spreading partnerships. Demotion, not exclusion.
                          Part-type rotation: history entries may carry {type, role}; within
@@ -439,7 +439,7 @@ app/
                          data); "✕ 留空此項" button clears a slot (leaves it unassigned).
                          Ranking lives in `lib/candidates.mjs` (pure, tested). For a
                          傳道示範 slot the header shows `搭檔：X` and any candidate paired
-                         with X inside 180 days is flagged `● N 天前曾與 X 搭檔` and
+                         with X inside 365 days is flagged `● N 天前曾與 X 搭檔` and
                          weighted down (×0.25) — repeats are allowed, just not back-to-back.
                          Family recency shows as `● N 天前擔任研經班朗讀`.
                          Candidate weight uses the bidirectional gap from pastHistory.mjs
@@ -914,7 +914,7 @@ for the webhook, a `reply` spy + injectable `now`. Coverage:
 - `suggest.test.mjs` — the ✦ engine: fairness/bidirectional gap, crowd + monthly demotion,
   assignment families, part-type rotation and its gap guard, S-38 gender rules, 學生／助手
   pair variety.
-- `pairHistory.test.mjs` — pair keys, window boundaries (inclusive at 180 days), pairing ON
+- `pairHistory.test.mjs` — pair keys, window boundaries (inclusive at 365 days), pairing ON
   refDate ignored, `collectMidweekPairs` / `counterpartName`.
 - `candidates.test.mjs` — the manual picker's ranking, including the assertion that it and
   `suggestMidweekWeek` return the SAME person for a 朗讀-family slot, and that both apply the
