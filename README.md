@@ -277,9 +277,13 @@ npm test
 
 ## 書刊與聚會委派 MCP 伺服器
 
-在「設定」的「Claude 連線（MCP）」建立連結，複製一次顯示的網址並妥善保管。在 claude.ai 選擇「設定 → 連接器 → 新增自訂連接器」，貼上網址；也可以在 Claude 手機 app 用語音或文字管理書刊。連結可在設定中撤銷。
+在「設定」的「Claude／Gemini 連線」建立連結，複製一次顯示的網址並妥善保管。在 claude.ai 選擇「設定 → 連接器 → 新增自訂連接器」，貼上網址；也可以在 Claude 手機 app 用語音或文字管理書刊。連結可在設定中撤銷。
+
+Gemini：用個人 Google 帳號在瀏覽器開啟 gemini.google.com/customize/connectors，選「+ Custom」並貼上網址；若詢問驗證方式，選「No authentication」。需開啟 Gemini 的歷史記錄（History），Google 可能依地區限制此功能。加入後手機 app 也能使用，對話時輸入 @ 選取連接器。
 
 Claude Code：`claude mcp add --transport http jw-literature <url>`
+
+Antigravity CLI：`agy mcp add jwscheduler <url>`
 
 例如：「王秀蘭姊妹要一本聖經導讀」、「11 月的裝箱單誰還沒拿」、「把 lff 的現有改成 9」。
 
